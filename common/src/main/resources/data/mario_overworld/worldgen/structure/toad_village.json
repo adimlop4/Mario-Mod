@@ -1,0 +1,7 @@
+{
+  "type": "mario_overworld:toad_village",
+  "biomes": "#mario_overworld:has_structure/toad_village",
+  "step": "surface_structures",
+  "terrain_adaptation": "beard_thin",
+  "spawn_overrides": {}
+}

@@ -1,0 +1,8 @@
+{
+  "variants": {
+    "facing=north": { "model": "mario_overworld:block/boombox" },
+    "facing=south": { "model": "mario_overworld:block/boombox" },
+    "facing=west": { "model": "mario_overworld:block/boombox" },
+    "facing=east": { "model": "mario_overworld:block/boombox" }
+  }
+}

@@ -1,0 +1,7 @@
+{
+  "variants": {
+    "": {
+      "model": "mario_overworld:block/warp_pipe"
+    }
+  }
+}

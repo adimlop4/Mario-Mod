@@ -1,0 +1,5 @@
+{
+  "multipart": [
+    { "apply": { "model": "mario_overworld:block/question_block" } }
+  ]
+}

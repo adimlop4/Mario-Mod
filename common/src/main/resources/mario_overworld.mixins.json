@@ -1,0 +1,40 @@
+{
+  "required": true,
+  "package": "net.mario.mario_overworld.mixin",
+  "compatibilityLevel": "JAVA_17",
+  "minVersion": "0.8",
+  "client": [
+    "AbstractSoundInstanceMixin",
+    "ChannelMixin",
+    "ClientPacketListenerMixin",
+    "CustomHeadLayerMixin",
+    "HumanoidModelMixin",
+    "InventoryScreenMixin",
+    "ItemEntityRendererMixin",
+    "ItemInHandRendererMixin",
+    "ItemRendererMixin",
+    "LevelRendererMixin",
+    "LivingEntityRendererMixin",
+    "MusicManagerMixin",
+    "PauseScreenMixin",
+    "PlayerRendererMixin",
+    "SoundEngineMixin",
+    "SoundManagerMixin",
+    "TitleScreenMixin"
+  ],
+  "mixins": [
+    "AnimatableManagerAccessor",
+    "AnimationControllerMixin",
+    "AnimationProcessorMixin",
+    "BakedAnimationsAdapterMixin",
+    "ChunkGeneratorMixin",
+    "EntityMixin",
+    "ItemEntityMixin",
+    "LivingEntityMixin",
+    "OverworldBiomeBuilderMixin",
+    "PlayerMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

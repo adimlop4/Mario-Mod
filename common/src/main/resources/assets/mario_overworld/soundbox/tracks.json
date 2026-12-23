@@ -1,0 +1,68 @@
+{
+  "_guide": "Pour ajouter une musique : 1) Mets <id>.ogg dans sounds/music/  2) Ajoute music.soundbox.<id> dans sounds.json  3) Ajoute un bloc dans 'tracks' ci-dessous. Tu peux mettre 'durationSeconds' (ex: 75) ou 'durationTicks' (ex: 1500), ou 0 pour laisser jouer jusqu'à la fin du fichier.",
+  "_categories_valides": [
+    "NIGHT",
+    "NIGHT_AND_WATER",
+    "DAY_WATER",
+    "DAY_SNOW",
+    "DAY_GENERAL",
+    "CAVE",
+    "MENU"
+  ],
+  "tracks": [
+    {
+      "id": "music_park",
+      "title": "Music Park",
+      "game": "Mario Kart 7",
+      "composer": "Nintendo",
+      "producer": "Gigadeng's",
+      "durationTicks": 1500,
+      "category": "NIGHT"
+    },
+    {
+      "id": "rainbow_road_mkw_night",
+      "title": "Rainbow Road",
+      "game": "Mario Kart World",
+      "composer": "Nintendo",
+      "producer": "Gigadeng's",
+      "durationTicks": 2150,
+      "category": "NIGHT"
+    },
+    {
+      "id": "shiveria_town",
+      "title": "Shiveria Town",
+      "game": "Super Mario Odyssey",
+      "composer": "Nintendo",
+      "producer": "Gigadeng's",
+      "durationTicks": 920,
+      "category": "DAY_SNOW"
+    },
+    {
+      "id": "snow_mountain",
+      "title": "Snow Mountain",
+      "game": "Super Mario 64",
+      "composer": "Nintendo",
+      "producer": "Gigadeng's",
+      "durationTicks": 2120,
+      "category": "DAY_SNOW"
+    },
+    {
+      "id": "super_bell_subway",
+      "title": "Super Bell Subway (Underground)",
+      "game": "Mario Kart 8",
+      "composer": "Nintendo",
+      "producer": "Gigadeng's",
+      "durationTicks": 1360,
+      "category": "CAVE"
+    },
+    {
+      "id": "menu_overworld_medley",
+      "title": "Overworld Medley",
+      "game": "Super Mario World",
+      "composer": "Nintendo",
+      "producer": "Nintendo",
+      "durationTicks": 3296,
+      "category": "MENU"
+    }
+  ]
+}

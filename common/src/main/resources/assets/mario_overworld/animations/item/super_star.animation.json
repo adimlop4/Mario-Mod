@@ -1,0 +1,45 @@
+{
+	"format_version": "1.8.0",
+	"animations": {
+		"idle": {
+			"loop": true,
+			"animation_length": 4,
+			"bones": {
+				"torso": {
+					"rotation": ["-math.cos(query.anim_time*90*2-70)*4", "-query.anim_time*90", "math.cos(query.anim_time*90*2)*4"],
+					"position": [0, "2+math.cos(query.anim_time*90-50)", 0]
+				}
+			}
+		},
+		"spawn": {
+			"loop": true,
+			"animation_length": 1,
+			"bones": {
+				"torso": {
+					"rotation": ["-math.cos(query.anim_time*90*8-50)*6", "-query.anim_time*90*16", 0],
+					"position": [0, "2+math.cos(query.anim_time*90*8)/2", 0]
+				}
+			}
+		},
+		"animation.super_star.idle": {
+			"loop": true,
+			"animation_length": 4,
+			"bones": {
+				"torso": {
+					"rotation": ["-math.cos(query.anim_time*90*2-70)*4", "-query.anim_time*90", "math.cos(query.anim_time*90*2)*4"],
+					"position": [0, "2+math.cos(query.anim_time*90-50)", 0]
+				}
+			}
+		},
+		"animation.super_star.spawn": {
+			"loop": true,
+			"animation_length": 1,
+			"bones": {
+				"torso": {
+					"rotation": ["-math.cos(query.anim_time*90*8-50)*6", "-query.anim_time*90*16", 0],
+					"position": [0, "2+math.cos(query.anim_time*90*8)/2", 0]
+				}
+			}
+		}
+	}
+}

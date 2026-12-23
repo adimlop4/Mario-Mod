@@ -1,0 +1,14 @@
+{
+  "structures": [
+    {
+      "structure": "mario_overworld:wild_woods_village",
+      "weight": 1
+    }
+  ],
+  "placement": {
+    "type": "minecraft:random_spread",
+    "spacing": 14,
+    "separation": 6,
+    "salt": 84219637
+  }
+}

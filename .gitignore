@@ -1,0 +1,33 @@
+# Gradle, IDE et environnements de développement
+.gradle/
+build/
+bin/
+out/
+.idea/
+.vscode/
+*.iml
+.classpath
+.project
+.settings/
+/.agents/
+/.codex/
+/scratch/
+/LICENSE.txt
+
+# Profils de jeu, captures et journaux locaux
+run/
+runs/
+*.log
+/docs/*.png
+/docs/analyse-java.csv
+hs_err_pid*
+*.hprof
+
+# Configuration privée
+.env
+.env.*
+local.properties
+*.key
+*.pem
+*.p12
+*.jks

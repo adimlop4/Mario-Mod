@@ -1,0 +1,14 @@
+{
+  "structures": [
+    {
+      "structure": "mario_overworld:toad_village",
+      "weight": 1
+    }
+  ],
+  "placement": {
+    "type": "minecraft:random_spread",
+    "spacing": 36,
+    "separation": 14,
+    "salt": 73194285
+  }
+}

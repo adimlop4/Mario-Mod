@@ -1,0 +1,6 @@
+{
+  "parent": "minecraft:block/thin_block",
+  "textures": {
+    "particle": "mario_overworld:block/boombox"
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "format_version": "1.8.0",
+  "animations": {
+    "idle": {
+      "loop": true,
+      "bones": {
+        "egg": {
+          "position": [0, "math.sin(query.anim_time * 180) * 0.8", 0],
+          "rotation": ["math.cos(query.anim_time * 180) * 5", 0, 0]
+        }
+      }
+    }
+  }
+}

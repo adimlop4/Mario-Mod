@@ -1,0 +1,7 @@
+{
+  "type": "mario_overworld:wild_woods_village",
+  "biomes": "#mario_overworld:has_structure/wild_woods_village",
+  "step": "surface_structures",
+  "terrain_adaptation": "none",
+  "spawn_overrides": {}
+}

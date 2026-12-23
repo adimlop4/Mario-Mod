@@ -1,0 +1,21 @@
+{
+  "parent": "minecraft:block/block",
+  "textures": {
+    "particle": "mario_overworld:block/empty_block",
+    "texture": "mario_overworld:block/empty_block"
+  },
+  "elements": [
+    {
+      "from": [0, 0, 0],
+      "to": [16, 16, 16],
+      "faces": {
+        "down":  { "uv": [8, 0, 12, 4], "texture": "#texture", "cullface": "down" },
+        "up":    { "uv": [0, 8, 4, 12], "texture": "#texture", "cullface": "up" },
+        "north": { "uv": [0, 0, 4, 4],  "texture": "#texture", "cullface": "north" },
+        "south": { "uv": [4, 0, 8, 4],  "texture": "#texture", "cullface": "south" },
+        "west":  { "uv": [4, 4, 8, 8],  "texture": "#texture", "cullface": "west" },
+        "east":  { "uv": [0, 4, 4, 8],  "texture": "#texture", "cullface": "east" }
+      }
+    }
+  ]
+}

@@ -1,0 +1,248 @@
+{
+  "mobs": [
+    {
+      "id": "goomba",
+      "category": "monster",
+      "width": 0.8,
+      "height": 1.0,
+      "min_scale": 0.85,
+      "max_scale": 1.2,
+      "shadow_radius": 0.42,
+      "turns_head": false,
+      "emissive_layer": false,
+      "dynamic_light_level": 0,
+      "fire_immune": false,
+      "spawn_egg": {
+        "enabled": true,
+        "custom_visual": false,
+        "hand_3d": false,
+        "primary_color": "#8B4513",
+        "secondary_color": "#F5DEB3"
+      },
+      "stats": {
+        "max_health": 10.0,
+        "movement_speed": 0.20,
+        "walk_speed": 0.500,
+        "run_speed": 2.500,
+        "attack_damage": 3.5,
+        "armor": 0.0,
+        "knockback_resistance": 0.0,
+        "follow_range": 14.0
+      },
+      "behavior": {
+        "ai_type": "hostile",
+        "contact_damage": true,
+        "pack_spawn_min": 1,
+        "pack_spawn_max": 3,
+        "hostile_range_min": 8.0,
+        "hostile_range_max": 12.0,
+        "coins_drop_min": 1,
+        "coins_drop_max": 3,
+        "stompable": true,
+        "stomp_damage": 10.0,
+        "stomp_bounce": 0.52,
+        "shell_on_stomp": false
+      },
+      "sounds": {
+        "ambient": "entity.goomba.ambient",
+        "hurt": "entity.goomba.hurt",
+        "death": "entity.goomba.death",
+        "stomp": "entity.goomba.stomp",
+        "attack": "entity.goomba.attack",
+        "question": "entity.mario.question",
+        "exclamation": "entity.mario.exclamation"
+      }
+    },
+    {
+      "id": "koopa",
+      "category": "monster",
+      "width": 0.75,
+      "height": 1.1,
+      "shadow_radius": 0.45,
+      "turns_head": true,
+      "emissive_layer": false,
+      "dynamic_light_level": 0,
+      "fire_immune": false,
+      "spawn_egg": {
+        "enabled": true,
+        "custom_visual": false,
+        "hand_3d": false,
+        "primary_color": "#2E8B57",
+        "secondary_color": "#FFE4B5"
+      },
+      "stats": {
+        "max_health": 16.0,
+        "movement_speed": 0.24,
+        "walk_speed": 0.6075,
+        "run_speed": 2.80,
+        "attack_damage": 3.5,
+        "armor": 4.0,
+        "knockback_resistance": 0.1,
+        "follow_range": 16.0
+      },
+      "behavior": {
+        "ai_type": "hostile",
+        "coins_drop_min": 3,
+        "coins_drop_max": 5,
+        "stompable": true,
+        "stomp_damage": 0.0,
+        "stomp_bounce": 0.52,
+        "shell_on_stomp": true
+      },
+      "sounds": {
+        "ambient": "entity.koopa.ambient",
+        "hurt": "entity.koopa.hurt",
+        "death": "entity.koopa.death",
+        "stomp": "entity.koopa.stomp",
+        "attack": "entity.koopa.attack"
+      }
+    },
+    {
+      "id": "piranha_plant",
+      "category": "monster",
+      "width": 0.8,
+      "height": 1.4,
+      "shadow_radius": 0.5,
+      "turns_head": false,
+      "emissive_layer": false,
+      "dynamic_light_level": 0,
+      "fire_immune": false,
+      "spawn_egg": {
+        "enabled": true,
+        "custom_visual": false,
+        "hand_3d": false,
+        "primary_color": "#C41E3A",
+        "secondary_color": "#228B22"
+      },
+      "stats": {
+        "max_health": 20.0,
+        "movement_speed": 0.0,
+        "attack_damage": 5.0,
+        "armor": 2.0,
+        "knockback_resistance": 1.0,
+        "follow_range": 8.0
+      },
+      "behavior": {
+        "ai_type": "stationary",
+        "coins_drop_min": 4,
+        "coins_drop_max": 6,
+        "stompable": false,
+        "stomp_damage": 0.0,
+        "stomp_bounce": 0.0,
+        "shell_on_stomp": false
+      },
+      "sounds": {
+        "ambient": "entity.piranha_plant.ambient",
+        "hurt": "entity.piranha_plant.hurt",
+        "death": "entity.piranha_plant.death",
+        "stomp": "",
+        "attack": "entity.piranha_plant.bite"
+      }
+    },
+    {
+      "id": "boo",
+      "category": "monster",
+      "width": 0.8,
+      "height": 0.8,
+      "min_scale": 0.85,
+      "max_scale": 1.2,
+      "shadow_radius": 0.0,
+      "turns_head": true,
+      "emissive_layer": true,
+      "dynamic_light_level": 12,
+      "fire_immune": true,
+      "spawn_egg": {
+        "enabled": true,
+        "custom_visual": true,
+        "hand_3d": false,
+        "primary_color": "#F0F8FF",
+        "secondary_color": "#FF1493"
+      },
+      "stats": {
+        "max_health": 18.0,
+        "movement_speed": 0.26,
+        "walk_speed": 0.65,
+        "run_speed": 3.00,
+        "attack_damage": 4.0,
+        "armor": 0.0,
+        "knockback_resistance": 0.5,
+        "follow_range": 15.0
+      },
+      "behavior": {
+        "ai_type": "ghost",
+        "contact_damage": true,
+        "phase_through_walls": true,
+        "encircle_player": true,
+        "pack_spawn_min": 3,
+        "pack_spawn_max": 4,
+        "hostile_range_min": 5.0,
+        "hostile_range_max": 15.0,
+        "vanish_watched_min_seconds": 5.0,
+        "vanish_watched_max_seconds": 10.0,
+        "vanish_in_daylight": true,
+        "coins_drop_min": 5,
+        "coins_drop_max": 8,
+        "stompable": false,
+        "stomp_damage": 0.0,
+        "stomp_bounce": 0.0,
+        "shell_on_stomp": false
+      },
+      "sounds": {
+        "ambient": "entity.boo.laugh",
+        "hurt": "entity.boo.hurt",
+        "death": "entity.boo.death",
+        "stomp": "",
+        "attack": "entity.boo.attack",
+        "aggro": "entity.boo.aggro",
+        "vanish": "entity.boo.vanish"
+      }
+    },
+    {
+      "id": "toad",
+      "category": "creature",
+      "width": 0.65,
+      "height": 1.35,
+      "min_scale": 0.94,
+      "max_scale": 1.06,
+      "shadow_radius": 0.36,
+      "turns_head": true,
+      "emissive_layer": false,
+      "dynamic_light_level": 0,
+      "fire_immune": false,
+      "spawn_egg": {
+        "enabled": true,
+        "custom_visual": false,
+        "hand_3d": false,
+        "primary_color": "#FFF7EC",
+        "secondary_color": "#E62429"
+      },
+      "stats": {
+        "max_health": 20.0,
+        "movement_speed": 0.28,
+        "walk_speed": 0.500,
+        "run_speed": 2.500,
+        "attack_damage": 0.0,
+        "armor": 0.0,
+        "knockback_resistance": 0.0,
+        "follow_range": 16.0
+      },
+      "behavior": {
+        "ai_type": "passive",
+        "contact_damage": false,
+        "coins_drop_min": 0,
+        "coins_drop_max": 0,
+        "stompable": false,
+        "stomp_damage": 0.0,
+        "stomp_bounce": 0.0,
+        "shell_on_stomp": false
+      },
+      "sounds": {
+        "ambient": "",
+        "hurt": "",
+        "death": "",
+        "stomp": "",
+        "attack": ""
+      }
+    }
+  ]
+}

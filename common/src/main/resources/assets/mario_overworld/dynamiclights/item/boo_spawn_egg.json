@@ -1,0 +1,9 @@
+{
+  "match": {
+    "items": [
+      "mario_overworld:boo_spawn_egg"
+    ]
+  },
+  "luminance": 10,
+  "water_sensitive": false
+}

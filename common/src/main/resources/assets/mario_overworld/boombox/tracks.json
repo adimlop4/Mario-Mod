@@ -1,0 +1,21 @@
+{
+  "_guide": "Pour ajouter une cassette de Boombox (musique en boucle) : 1) Mets <id>.ogg dans assets/mario_overworld/sounds/boombox/  2) Ajoute \"music.boombox.<id>\" (avec \"stream\": true) dans assets/mario_overworld/sounds.json  3) Ajoute un objet dans 'tracks' ci-dessous. Toutes les pistes de la Boombox bouclent automatiquement en continu sans besoin de durée.",
+  "_exemple": {
+    "id": "bob_omb_battlefield",
+    "title": "Bob-omb Battlefield",
+    "game": "Super Mario 64",
+    "composer": "Koji Kondo",
+    "producer": "Nintendo",
+    "price": 15
+  },
+  "tracks": [
+    {
+      "id": "piranha_plant_cove",
+      "title": "Piranha Plant Cove",
+      "game": "Mario Kart 8 Deluxe",
+      "composer": "Nintendo",
+      "producer": "Gigadeng's",
+      "price": 15
+    }
+  ]
+}

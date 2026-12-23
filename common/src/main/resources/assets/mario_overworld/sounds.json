@@ -1,0 +1,436 @@
+{
+  "entity.goomba.ambient": {
+    "subtitle": "subtitles.mario_overworld.entity.goomba.ambient",
+    "sounds": [
+      {
+        "type": "event",
+        "name": "minecraft:entity.silverfish.ambient",
+        "volume": 0.45,
+        "pitch": 0.85
+      }
+    ]
+  },
+  "entity.goomba.hurt": {
+    "subtitle": "subtitles.mario_overworld.entity.goomba.hurt",
+    "sounds": [
+      {
+        "type": "event",
+        "name": "minecraft:entity.slime.hurt",
+        "volume": 0.8,
+        "pitch": 1.15
+      }
+    ]
+  },
+  "entity.goomba.death": {
+    "subtitle": "subtitles.mario_overworld.entity.goomba.death",
+    "sounds": [
+      {
+        "type": "event",
+        "name": "minecraft:entity.slime.death",
+        "volume": 0.85,
+        "pitch": 0.95
+      }
+    ]
+  },
+  "entity.goomba.stomp": {
+    "subtitle": "subtitles.mario_overworld.entity.goomba.stomp",
+    "sounds": [
+      {
+        "name": "mario_overworld:sfx/jump_on_mob",
+        "volume": 0.9,
+        "pitch": 1.0
+      }
+    ]
+  },
+  "entity.goomba.attack": {
+    "sounds": [
+      {
+        "type": "event",
+        "name": "minecraft:entity.slime.attack",
+        "volume": 0.8,
+        "pitch": 1.1
+      }
+    ]
+  },
+  "entity.mario.question": {
+    "subtitle": "subtitles.mario_overworld.entity.mario.question",
+    "sounds": [
+      {
+        "name": "mario_overworld:sfx/question",
+        "volume": 0.85,
+        "pitch": 1.0
+      }
+    ]
+  },
+  "entity.mario.exclamation": {
+    "subtitle": "subtitles.mario_overworld.entity.mario.exclamation",
+    "sounds": [
+      {
+        "name": "mario_overworld:sfx/exclamation",
+        "volume": 0.9,
+        "pitch": 1.0
+      }
+    ]
+  },
+  "entity.koopa.ambient": {
+    "sounds": [
+      {
+        "type": "event",
+        "name": "minecraft:entity.turtle.ambient_land",
+        "volume": 0.6,
+        "pitch": 1.1
+      }
+    ]
+  },
+  "entity.koopa.hurt": {
+    "sounds": [
+      {
+        "type": "event",
+        "name": "minecraft:entity.turtle.hurt",
+        "volume": 0.85,
+        "pitch": 1.1
+      }
+    ]
+  },
+  "entity.koopa.death": {
+    "sounds": [
+      {
+        "type": "event",
+        "name": "minecraft:entity.turtle.death",
+        "volume": 0.85,
+        "pitch": 1.0
+      }
+    ]
+  },
+  "entity.koopa.stomp": {
+    "subtitle": "subtitles.mario_overworld.entity.goomba.stomp",
+    "sounds": [
+      {
+        "name": "mario_overworld:sfx/jump_on_mob",
+        "volume": 0.9,
+        "pitch": 1.0
+      }
+    ]
+  },
+  "entity.koopa.attack": {
+    "sounds": [
+      {
+        "type": "event",
+        "name": "minecraft:entity.player.attack.knockback",
+        "volume": 0.8,
+        "pitch": 1.2
+      }
+    ]
+  },
+  "entity.piranha_plant.ambient": {
+    "sounds": [
+      {
+        "type": "event",
+        "name": "minecraft:block.azalea_leaves.step",
+        "volume": 0.4,
+        "pitch": 0.9
+      }
+    ]
+  },
+  "entity.piranha_plant.hurt": {
+    "sounds": [
+      {
+        "type": "event",
+        "name": "minecraft:entity.slime.hurt",
+        "volume": 0.8,
+        "pitch": 0.85
+      }
+    ]
+  },
+  "entity.piranha_plant.death": {
+    "sounds": [
+      {
+        "type": "event",
+        "name": "minecraft:entity.slime.death",
+        "volume": 0.85,
+        "pitch": 0.75
+      }
+    ]
+  },
+  "entity.piranha_plant.bite": {
+    "sounds": [
+      {
+        "type": "event",
+        "name": "minecraft:entity.evoker_fangs.attack",
+        "volume": 0.85,
+        "pitch": 1.25
+      }
+    ]
+  },
+  "entity.boo.laugh": {
+    "subtitle": "subtitles.mario_overworld.entity.boo.laugh",
+    "sounds": [
+      {
+        "name": "mario_overworld:sfx/boo_laugh",
+        "volume": 0.45
+      }
+    ]
+  },
+  "entity.boo.aggro": {
+    "subtitle": "subtitles.mario_overworld.entity.boo.aggro",
+    "sounds": [
+      {
+        "name": "mario_overworld:sfx/boo_laugh",
+        "volume": 0.45
+      }
+    ]
+  },
+  "entity.boo.vanish": {
+    "subtitle": "subtitles.mario_overworld.entity.boo.vanish",
+    "sounds": [
+      {
+        "name": "mario_overworld:sfx/boo_vanish",
+        "volume": 0.45
+      }
+    ]
+  },
+  "entity.boo.hurt": {
+    "sounds": [
+      {
+        "name": "mario_overworld:sfx/boo_vanish",
+        "volume": 0.45,
+        "pitch": 1.25
+      }
+    ]
+  },
+  "entity.boo.death": {
+    "sounds": [
+      {
+        "name": "mario_overworld:sfx/boo_death",
+        "volume": 0.45
+      }
+    ]
+  },
+  "entity.boo.attack": {
+    "sounds": [
+      {
+        "name": "mario_overworld:sfx/boo_laugh",
+        "volume": 0.45,
+        "pitch": 1.15
+      }
+    ]
+  },
+  "item.coin.pickup": {
+    "subtitle": "subtitles.mario_overworld.item.coin.pickup",
+    "sounds": [
+      {
+        "name": "mario_overworld:sfx/coin_pickup",
+        "volume": 0.7
+      }
+    ]
+  },
+  "item.super_star.theme": {
+    "subtitle": "subtitles.mario_overworld.item.super_star.theme",
+    "sounds": [
+      {
+        "name": "mario_overworld:sfx/star_theme",
+        "volume": 0.7
+      }
+    ]
+  },
+  "item.one_up.collect": {
+    "subtitle": "subtitles.mario_overworld.item.one_up.collect",
+    "sounds": [
+      {
+        "name": "mario_overworld:sfx/one_up",
+        "volume": 2
+      }
+    ]
+  },
+  "item.power_up.use": {
+    "subtitle": "subtitles.mario_overworld.item.power_up.use",
+    "sounds": [
+      {
+        "name": "mario_overworld:sfx/power_up",
+        "volume": 1.0
+      }
+    ]
+  },
+  "item.power_up.switch": {
+    "subtitle": "subtitles.mario_overworld.item.power_up.switch",
+    "sounds": [
+      {
+        "name": "mario_overworld:sfx/powerup_switch",
+        "volume": 1.0
+      }
+    ]
+  },
+  "item.power_up.lose": {
+    "subtitle": "subtitles.mario_overworld.item.power_up.lose",
+    "sounds": [
+      {
+        "name": "mario_overworld:sfx/lose_powerup",
+        "volume": 1.0
+      }
+    ]
+  },
+  "power_up": {
+    "subtitle": "subtitles.mario_overworld.item.power_up.use",
+    "sounds": [
+      {
+        "name": "mario_overworld:sfx/power_up",
+        "volume": 1.0
+      }
+    ]
+  },
+  "power_down": {
+    "subtitle": "subtitles.mario_overworld.item.power_up.lose",
+    "sounds": [
+      {
+        "name": "mario_overworld:sfx/lose_powerup",
+        "volume": 1.0
+      }
+    ]
+  },
+  "fireball_shoot": {
+    "subtitle": "subtitles.mario_overworld.fireball_shoot",
+    "sounds": [
+      {
+        "type": "event",
+        "name": "minecraft:entity.blaze.shoot",
+        "volume": 0.8,
+        "pitch": 1.35
+      }
+    ]
+  },
+  "iceball_shoot": {
+    "subtitle": "subtitles.mario_overworld.iceball_shoot",
+    "sounds": [
+      {
+        "type": "event",
+        "name": "minecraft:entity.snowball.throw",
+        "volume": 0.85,
+        "pitch": 1.25
+      }
+    ]
+  },
+  "ice_freeze": {
+    "subtitle": "subtitles.mario_overworld.ice_freeze",
+    "sounds": [
+      {
+        "type": "event",
+        "name": "minecraft:block.glass.place",
+        "volume": 0.9,
+        "pitch": 1.4
+      }
+    ]
+  },
+  "ice_shatter": {
+    "subtitle": "subtitles.mario_overworld.ice_shatter",
+    "sounds": [
+      {
+        "type": "event",
+        "name": "minecraft:block.glass.break",
+        "volume": 1.0,
+        "pitch": 1.15
+      }
+    ]
+  },
+  "item.item_box.roll": {
+    "subtitle": "subtitles.mario_overworld.item.item_box.roll",
+    "sounds": [
+      {
+        "name": "mario_overworld:sfx/item_roll",
+        "volume": 1.0
+      }
+    ]
+  },
+  "item.item_box.obtain": {
+    "subtitle": "subtitles.mario_overworld.item.item_box.obtain",
+    "sounds": [
+      {
+        "name": "mario_overworld:sfx/item_obtain",
+        "volume": 1.0
+      }
+    ]
+  },
+  "block.mario.bump": {
+    "subtitle": "subtitles.mario_overworld.block.mario.bump",
+    "sounds": [
+      {
+        "type": "event",
+        "name": "minecraft:entity.zombie.attack_wooden_door",
+        "volume": 0.7,
+        "pitch": 1.6
+      }
+    ]
+  },
+  "block.pow.shake": {
+    "subtitle": "subtitles.mario_overworld.block.pow.shake",
+    "sounds": [
+      {
+        "type": "event",
+        "name": "minecraft:entity.generic.explode",
+        "volume": 1.0
+      }
+    ]
+  },
+  "music.soundbox.music_park": {
+    "subtitle": "subtitles.mario_overworld.music.music_park",
+    "sounds": [
+      {
+        "name": "mario_overworld:music/music_park",
+        "stream": true
+      }
+    ]
+  },
+  "music.soundbox.rainbow_road_mkw_night": {
+    "subtitle": "subtitles.mario_overworld.music.rainbow_road_mkw_night",
+    "sounds": [
+      {
+        "name": "mario_overworld:music/rainbow_road_mkw_night",
+        "stream": true
+      }
+    ]
+  },
+  "music.soundbox.shiveria_town": {
+    "subtitle": "subtitles.mario_overworld.music.shiveria_town",
+    "sounds": [
+      {
+        "name": "mario_overworld:music/shiveria_town",
+        "stream": true
+      }
+    ]
+  },
+  "music.soundbox.snow_mountain": {
+    "subtitle": "subtitles.mario_overworld.music.snow_mountain",
+    "sounds": [
+      {
+        "name": "mario_overworld:music/snow_mountain",
+        "stream": true
+      }
+    ]
+  },
+  "music.soundbox.super_bell_subway": {
+    "subtitle": "subtitles.mario_overworld.music.super_bell_subway",
+    "sounds": [
+      {
+        "name": "mario_overworld:music/super_bell_subway",
+        "stream": true
+      }
+    ]
+  },
+  "music.soundbox.menu_overworld_medley": {
+    "subtitle": "subtitles.mario_overworld.music.menu_overworld_medley",
+    "sounds": [
+      {
+        "name": "mario_overworld:music/menu_overworld_medley",
+        "stream": true
+      }
+    ]
+  },
+  "music.boombox.piranha_plant_cove": {
+    "subtitle": "subtitles.mario_overworld.boombox.piranha_plant_cove",
+    "sounds": [
+      {
+        "name": "mario_overworld:boombox/piranha_plant_cove",
+        "stream": true
+      }
+    ]
+  }
+}

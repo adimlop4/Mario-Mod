@@ -1,0 +1,55 @@
+{
+	"format_version": "1.8.0",
+	"animations": {
+		"idle": {
+			"loop": true,
+			"animation_length": 1.5,
+			"bones": {
+				"mushroom": {
+					"scale": [
+						"1.0 - math.sin(query.anim_time * 240) * 0.12",
+						"1.0 + math.sin(query.anim_time * 240) * 0.18",
+						"1.0 - math.sin(query.anim_time * 240) * 0.12"
+					],
+					"position": [
+						0,
+						"math.max(0, math.sin(query.anim_time * 240) * 0.6)",
+						0
+					]
+				},
+				"hat": {
+					"rotation": [
+						"-22.5 + math.sin(query.anim_time * 240) * 4",
+						0,
+						0
+					]
+				}
+			}
+		},
+		"animation.mushroom.idle": {
+			"loop": true,
+			"animation_length": 1.5,
+			"bones": {
+				"mushroom": {
+					"scale": [
+						"1.0 - math.sin(query.anim_time * 240) * 0.12",
+						"1.0 + math.sin(query.anim_time * 240) * 0.18",
+						"1.0 - math.sin(query.anim_time * 240) * 0.12"
+					],
+					"position": [
+						0,
+						"math.max(0, math.sin(query.anim_time * 240) * 0.6)",
+						0
+					]
+				},
+				"hat": {
+					"rotation": [
+						"-22.5 + math.sin(query.anim_time * 240) * 4",
+						0,
+						0
+					]
+				}
+			}
+		}
+	}
+}

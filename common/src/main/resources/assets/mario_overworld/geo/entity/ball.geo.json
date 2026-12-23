@@ -1,0 +1,45 @@
+{
+	"format_version": "1.12.0",
+	"minecraft:geometry": [
+		{
+			"description": {
+				"identifier": "geometry.ball",
+				"texture_width": 64,
+				"texture_height": 64,
+				"visible_bounds_width": 2,
+				"visible_bounds_height": 2.5,
+				"visible_bounds_offset": [0, 0.75, 0]
+			},
+			"bones": [
+				{
+					"name": "fireball",
+					"pivot": [0, 0.025, 0]
+				},
+				{
+					"name": "layer",
+					"parent": "fireball",
+					"pivot": [0, 6.025, 0],
+					"cubes": [
+						{"origin": [-4, 2.025, -4], "size": [8, 8, 8], "uv": [0, 0]}
+					]
+				},
+				{
+					"name": "layer2",
+					"parent": "layer",
+					"pivot": [0, 6.025, 0],
+					"cubes": [
+						{"origin": [5, 11.025, 5], "size": [-10, -10, -10], "uv": [62, 62]}
+					]
+				},
+				{
+					"name": "layer3",
+					"parent": "layer2",
+					"pivot": [0, 6.025, 0],
+					"cubes": [
+						{"origin": [6, 12.025, 6], "size": [-12, -12, -12], "uv": [61, 41]}
+					]
+				}
+			]
+		}
+	]
+}

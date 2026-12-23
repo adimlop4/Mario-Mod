@@ -1,0 +1,41 @@
+{
+	"format_version": "1.8.0",
+	"animations": {
+		"idle": {
+			"loop": true,
+			"animation_length": 1.5,
+			"bones": {
+				"flower": {
+					"scale": [
+						"1.0 - math.sin(query.anim_time * 240) * 0.12",
+						"1.0 + math.sin(query.anim_time * 240) * 0.18",
+						"1.0 - math.sin(query.anim_time * 240) * 0.12"
+					],
+					"position": [
+						0,
+						"math.max(0, math.sin(query.anim_time * 240) * 0.6)",
+						0
+					]
+				}
+			}
+		},
+		"animation.flower.idle": {
+			"loop": true,
+			"animation_length": 1.5,
+			"bones": {
+				"flower": {
+					"scale": [
+						"1.0 - math.sin(query.anim_time * 240) * 0.12",
+						"1.0 + math.sin(query.anim_time * 240) * 0.18",
+						"1.0 - math.sin(query.anim_time * 240) * 0.12"
+					],
+					"position": [
+						0,
+						"math.max(0, math.sin(query.anim_time * 240) * 0.6)",
+						0
+					]
+				}
+			}
+		}
+	}
+}

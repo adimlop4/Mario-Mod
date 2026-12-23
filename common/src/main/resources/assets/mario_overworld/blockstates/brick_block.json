@@ -1,0 +1,5 @@
+{
+  "multipart": [
+    { "apply": { "model": "mario_overworld:block/brick_block" } }
+  ]
+}
