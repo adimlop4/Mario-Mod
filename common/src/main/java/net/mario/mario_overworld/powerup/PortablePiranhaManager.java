@@ -24,6 +24,7 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.mario.mario_overworld.adventure.PlantOrders;
 import net.minecraft.sounds.SoundEvent;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
@@ -73,6 +74,7 @@ public final class PortablePiranhaManager {
 
     private static final class ServerHandState {
         boolean active = false;
+        long nextIdleScan;
         int biteCooldown = 0;
         int chewingTicks = 0;
         int inhaleTicks = 0;
@@ -114,6 +116,45 @@ public final class PortablePiranhaManager {
             sendClearPacket(player, false);
             sendClearPacket(player, true);
         });
+        PlayerEvent.PLAYER_JOIN.register(PortablePiranhaManager::syncAllActiveToPlayer);
+        PlayerEvent.CHANGE_DIMENSION.register((player, oldDim, newDim) -> {
+            if (player.server != null) {
+                ServerLevel oldLevel = player.server.getLevel(oldDim);
+                if (oldLevel != null) {
+                    sendClearPacketToLevel(oldLevel, player.getId(), false);
+                    sendClearPacketToLevel(oldLevel, player.getId(), true);
+                }
+            }
+            syncAllActiveToPlayer(player);
+        });
+    }
+
+    private static void syncAllActiveToPlayer(ServerPlayer joining) {
+        if (joining == null || !(joining.level() instanceof ServerLevel serverLevel)) {
+            return;
+        }
+        for (ServerPlayer other : serverLevel.players()) {
+            if (other == joining) continue;
+            syncExistingToPlayer(other, false, joining);
+            syncExistingToPlayer(other, true, joining);
+        }
+    }
+
+    private static void syncExistingToPlayer(ServerPlayer owner, boolean offhand, ServerPlayer target) {
+        ServerHandState st = SERVER_STATES.get(new HandKey(owner.getUUID(), offhand));
+        if (st == null) return;
+        FriendlyByteBuf buf = new FriendlyByteBuf(Unpooled.buffer());
+        buf.writeVarInt(owner.getId());
+        buf.writeBoolean(offhand);
+        buf.writeBoolean(true);
+        buf.writeVarInt(st.biteSeq);
+        buf.writeFloat(st.yaw);
+        buf.writeFloat(st.pitch);
+        buf.writeVarInt(st.chewingTicks);
+        buf.writeVarInt(st.inhaleTicks);
+        buf.writeBoolean(st.hasSpikeBall);
+        buf.writeBoolean(st.hasTarget);
+        NetworkManager.sendToPlayer(target, SYNC_PORTABLE_PIRANHA_PACKET, buf);
     }
 
     @Environment(EnvType.CLIENT)
@@ -340,6 +381,11 @@ public final class PortablePiranhaManager {
 
         ServerLevel serverLevel = player.serverLevel();
         Vec3 potPos = computePotWorldPos(player, offhand);
+        PlantOrders order = PlantOrders.mode(stack);
+        // State belongs to the hand. A different pot must not inherit a pending poison cloud.
+        if (order == PlantOrders.PASSIVE || evo != PiranhaPlantEntity.EvolutionType.PUTRID) {
+            st.inhaleTicks = 0;
+        }
 
         // 1. Big Piranha en train de mâcher un monstre avalé
         if (st.chewingTicks > 0) {
@@ -360,7 +406,13 @@ public final class PortablePiranhaManager {
         }
 
         int stamina = PottedPiranhaItem.getStamina(stack);
-        LivingEntity bestTarget = stamina > 0 ? findNearestTarget(player, potPos, evo, stack) : null;
+        LivingEntity bestTarget = null;
+        if (order != PlantOrders.PASSIVE && stamina > 0 && (st.hasTarget || st.inhaleTicks > 0
+                || player.getLastHurtByMobTimestamp() == player.tickCount
+                || serverLevel.getGameTime() >= st.nextIdleScan)) {
+            bestTarget = findNearestTarget(player, potPos, evo, stack);
+            if (bestTarget == null) st.nextIdleScan = serverLevel.getGameTime() + 4;
+        }
 
         // 2. Putrid en phase d'inspiration avant de souffler son nuage toxique
         if (st.inhaleTicks > 0) {
@@ -417,6 +469,7 @@ public final class PortablePiranhaManager {
             Vec3 potPos,
             PiranhaPlantEntity.EvolutionType evo, ItemStack stack
     ) {
+        PlantOrders order = PlantOrders.mode(stack);
         UUID owner = PottedPiranhaItem.getOwnerUuid(stack);
         boolean mayDefend = owner == null || owner.equals(player.getUUID());
         double maxRange = PiranhaPlantEntity.SLEEP_DETECTION_RANGE;
@@ -431,7 +484,7 @@ public final class PortablePiranhaManager {
                         return false;
                     }
                     double distSq = potPos.distanceToSqr(candidate.getBoundingBox().getCenter());
-                    if (distSq > maxRangeSq) {
+                    if (distSq > maxRangeSq || !order.allows(player,candidate,distSq)) {
                         return false;
                     }
                     if (evo == PiranhaPlantEntity.EvolutionType.PUTRID
@@ -442,7 +495,7 @@ public final class PortablePiranhaManager {
                 }
         );
         return candidates.stream()
-                .min(Comparator.comparingDouble(c -> potPos.distanceToSqr(c.getBoundingBox().getCenter())))
+                .min(Comparator.comparingDouble(c -> order.score(player,c,potPos.distanceToSqr(c.getBoundingBox().getCenter()))))
                 .orElse(null);
     }
 
@@ -522,6 +575,7 @@ public final class PortablePiranhaManager {
     private static void consumeStaminaAndBoost(ServerLevel serverLevel, ServerPlayer player, ItemStack stack) {
         int remaining = Math.max(0, PottedPiranhaItem.getStamina(stack) - 1);
         PottedPiranhaItem.setStamina(stack, remaining);
+        if (remaining == 0) player.displayClientMessage(net.minecraft.network.chat.Component.translatable("plant.mario_overworld.hungry"),true);
         player.addEffect(new MobEffectInstance(MobEffects.MOVEMENT_SPEED, PottedPiranhaItem.SPEED_BOOST_TICKS, 1, false, true, true));
         serverLevel.sendParticles(ParticleTypes.CLOUD, player.getX(), player.getY() + 0.15D, player.getZ(), 4, 0.28D, 0.05D, 0.28D, 0.03D);
     }
@@ -876,8 +930,12 @@ public final class PortablePiranhaManager {
         if (player == null || !(player.level() instanceof ServerLevel serverLevel)) {
             return;
         }
+        sendClearPacketToLevel(serverLevel, player.getId(), offhand);
+    }
+
+    private static void sendClearPacketToLevel(ServerLevel serverLevel, int entityId, boolean offhand) {
         FriendlyByteBuf buf = new FriendlyByteBuf(Unpooled.buffer());
-        buf.writeVarInt(player.getId());
+        buf.writeVarInt(entityId);
         buf.writeBoolean(offhand);
         buf.writeBoolean(false);
         buf.writeVarInt(0);

@@ -27,7 +27,12 @@ import software.bernie.geckolib.util.GeckoLibUtil;
  */
 public class BoomboxBlockEntity extends BlockEntity implements GeoBlockEntity {
     private static final int LOADING_TICKS = 9;
-    private static final RawAnimation LOADING_ANIM = RawAnimation.begin().thenPlay("animation.boombox.loading_casset");
+    private static final RawAnimation[] LOAD_AND_DANCE_ANIMS = {
+            RawAnimation.begin().thenPlay("animation.boombox.loading_casset").thenLoop("animation.boombox.dance"),
+            RawAnimation.begin().thenPlay("animation.boombox.loading_casset").thenLoop("animation.boombox.dance2"),
+            RawAnimation.begin().thenPlay("animation.boombox.loading_casset").thenLoop("animation.boombox.dance3")
+    };
+    private boolean playLoadChain = false;
     private static final RawAnimation[] DANCE_ANIMS = {
             RawAnimation.begin().thenLoop("animation.boombox.dance"),
             RawAnimation.begin().thenLoop("animation.boombox.dance2"),
@@ -102,10 +107,12 @@ public class BoomboxBlockEntity extends BlockEntity implements GeoBlockEntity {
             be.lastClientInsertSequence = be.insertSequence;
             if (be.hasCassette()) {
                 be.clientLoadingTicks = LOADING_TICKS;
+                be.playLoadChain = true;
             }
         }
         if (!be.hasCassette()) {
             be.clientLoadingTicks = 0;
+            be.playLoadChain = false;
         } else if (be.clientLoadingTicks > 0) {
             be.clientLoadingTicks--;
         }
@@ -137,8 +144,15 @@ public class BoomboxBlockEntity extends BlockEntity implements GeoBlockEntity {
     @Override
     public void load(CompoundTag tag) {
         super.load(tag);
-        this.trackId = tag.getString("TrackId");
-        this.insertSequence = tag.getInt("InsertSequence");
+        String newTrack = tag.getString("TrackId");
+        int newSeq = tag.getInt("InsertSequence");
+        if (this.clientInitialized && newSeq != this.insertSequence && !newTrack.isEmpty()) {
+            this.clientLoadingTicks = LOADING_TICKS;
+            this.playLoadChain = true;
+            this.lastClientInsertSequence = newSeq;
+        }
+        this.trackId = newTrack;
+        this.insertSequence = newSeq;
         this.danceIndex = Math.floorMod(tag.getInt("DanceIndex"), DANCE_ANIMS.length);
     }
 
@@ -157,17 +171,19 @@ public class BoomboxBlockEntity extends BlockEntity implements GeoBlockEntity {
 
     @Override
     public void registerControllers(AnimatableManager.ControllerRegistrar controllers) {
-        controllers.add(new AnimationController<>(this, "main", 0, this::predicate));
+        controllers.add(new AnimationController<>(this, "main", 3, this::predicate));
     }
 
     private PlayState predicate(AnimationState<BoomboxBlockEntity> state) {
         if (!hasCassette()) {
+            this.playLoadChain = false;
             return PlayState.STOP;
         }
-        if (this.clientLoadingTicks > 0) {
-            return state.setAndContinue(LOADING_ANIM);
+        int idx = Math.floorMod(this.danceIndex, DANCE_ANIMS.length);
+        if (this.playLoadChain) {
+            return state.setAndContinue(LOAD_AND_DANCE_ANIMS[idx]);
         }
-        return state.setAndContinue(DANCE_ANIMS[Math.floorMod(this.danceIndex, DANCE_ANIMS.length)]);
+        return state.setAndContinue(DANCE_ANIMS[idx]);
     }
 
     @Override

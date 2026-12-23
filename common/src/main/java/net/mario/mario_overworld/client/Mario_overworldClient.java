@@ -65,6 +65,7 @@ public final class Mario_overworldClient {
         ModKeybinds.initClient();
         PowShockwave.ClientHandler.initClient();
         CoinHudOverlay.initClient();
+        net.mario.mario_overworld.client.gui.JournalScreen.initClient();
         net.mario.mario_overworld.shop.ToadShopManager.initClient();
         net.mario.mario_overworld.client.soundbox.SoundBoxManager.initClient();
         net.mario.mario_overworld.client.soundbox.SoundBoxHudOverlay.initClient();
@@ -89,6 +90,8 @@ public final class Mario_overworldClient {
         ClientPlayerEvent.CLIENT_PLAYER_QUIT.register(player -> {
             SnowstormParticleManager.clearAll();
             net.mario.mario_overworld.powerup.PortablePiranhaManager.clearClient();
+            net.mario.mario_overworld.client.gui.ToadShopScreen.resetMemory();
+            net.mario.mario_overworld.entity.projectile.PiranhaPoisonCloudEntity.clearClient();
         });
         if (dev.architectury.platform.Platform.isFabric()) {
             registerBlockEntityRenderers();

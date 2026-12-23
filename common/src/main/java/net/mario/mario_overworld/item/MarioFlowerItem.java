@@ -37,7 +37,7 @@ import software.bernie.geckolib.util.GeckoLibUtil;
 public class MarioFlowerItem extends Item implements IMarioPowerUpItem, GeoAnimatable {
     private static final RawAnimation IDLE_ANIM = RawAnimation.begin().thenLoop("idle");
 
-    private final AnimatableInstanceCache geoCache = GeckoLibUtil.createInstanceCache(this);
+    private final AnimatableInstanceCache geoCache = GeckoLibUtil.createInstanceCache(this, true);
     private final PlayerPowerUpData.PowerUpType flowerType;
     private final MarioPowerUpType marioPowerUpType;
 

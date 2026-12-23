@@ -25,7 +25,7 @@ public class MarioSpawnEggItem extends ArchitecturySpawnEggItem implements GeoAn
     private final boolean hand3d;
     private final boolean glowLayer;
     private final int dynamicLightLevel;
-    private final AnimatableInstanceCache geoCache = GeckoLibUtil.createInstanceCache(this);
+    private final AnimatableInstanceCache geoCache = GeckoLibUtil.createInstanceCache(this, true);
 
     public MarioSpawnEggItem(
             String eggId,

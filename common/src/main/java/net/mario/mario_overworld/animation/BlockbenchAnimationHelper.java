@@ -184,10 +184,7 @@ public final class BlockbenchAnimationHelper {
     }
 
     public static boolean shouldSnapBoneReset(String boneName) {
-        if (boneName == null) {
-            return false;
-        }
-        return isDiscreteSnapBone(boneName) || STEP_ANIMATED_BONES.contains(boneName);
+        return isDiscreteSnapBone(boneName);
     }
 
     /**

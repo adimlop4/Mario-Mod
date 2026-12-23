@@ -8,10 +8,13 @@ import dev.architectury.networking.NetworkManager;
 import io.netty.buffer.Unpooled;
 import net.fabricmc.api.EnvType;
 import net.fabricmc.api.Environment;
+import dev.architectury.utils.Env;
+import dev.architectury.utils.EnvExecutor;
 import net.mario.mario_overworld.Mario_overworld;
-import net.mario.mario_overworld.client.compat.DynamicLightTracker;
 import net.mario.mario_overworld.entity.custom.DataDrivenMarioEntity;
+import net.mario.mario_overworld.entity.custom.HostileMarioEntity;
 import net.mario.mario_overworld.entity.custom.PiranhaPlantEntity;
+import net.mario.mario_overworld.entity.custom.ToadEntity;
 import net.mario.mario_overworld.registry.ModSounds;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.resources.sounds.AbstractTickableSoundInstance;
@@ -56,7 +59,21 @@ public final class MarioStarPowerManager {
     public static void initCommon() {
         LifecycleEvent.SERVER_STOPPED.register(server -> SERVER_STAR_TICKS.clear());
         TickEvent.PLAYER_POST.register(MarioStarPowerManager::tickPlayer);
-        PlayerEvent.PLAYER_QUIT.register(player -> SERVER_STAR_TICKS.remove(player.getUUID()));
+        PlayerEvent.PLAYER_QUIT.register(player -> {
+            UUID uuid = player.getUUID();
+            SERVER_STAR_TICKS.remove(uuid);
+            if (player.server != null) {
+                FriendlyByteBuf buf = new FriendlyByteBuf(Unpooled.buffer());
+                buf.writeUUID(uuid);
+                buf.writeVarInt(0);
+                buf.writeBoolean(false);
+                NetworkManager.sendToPlayers(
+                        player.server.getPlayerList().getPlayers().stream().filter(p -> p != player).toList(),
+                        SYNC_STAR_PACKET,
+                        buf
+                );
+            }
+        });
         PlayerEvent.PLAYER_RESPAWN.register((newPlayer, conqueredEnd) -> {
             SERVER_STAR_TICKS.remove(newPlayer.getUUID());
             syncStarToClient(newPlayer, 0, false);
@@ -122,13 +139,9 @@ public final class MarioStarPowerManager {
         }
 
         public static void initClient() {
-            ClientPlayerEvent.CLIENT_PLAYER_JOIN.register(player -> {
-                CLIENT_STAR_TICKS.clear();
-                DynamicLightTracker.clear();
-            });
             ClientPlayerEvent.CLIENT_PLAYER_QUIT.register(player -> {
                 CLIENT_STAR_TICKS.clear();
-                DynamicLightTracker.clear();
+                net.mario.mario_overworld.client.compat.DynamicLightTracker.clear();
                 ClientStarMusicHandler.stopStarMusicImmediately();
             });
 
@@ -193,14 +206,14 @@ public final class MarioStarPowerManager {
                     CLIENT_STAR_TICKS.remove(player.getUUID());
                 } else {
                     CLIENT_STAR_TICKS.put(player.getUUID(), nextTicks);
-                    DynamicLightTracker.updateEntityLight(
-                            player.getId(),
-                            player.getX(),
-                            player.getY() + 1.0D,
-                            player.getZ(),
-                            15,
-                            player.level().getGameTime()
-                    );
+                    int lightId = player.getId();
+                    double lx = player.getX();
+                    double ly = player.getY() + 1.0D;
+                    double lz = player.getZ();
+                    long gameTime = player.level().getGameTime();
+                    EnvExecutor.runInEnv(Env.CLIENT, () -> () ->
+                            net.mario.mario_overworld.client.compat.DynamicLightTracker.updateEntityLight(
+                                    lightId, lx, ly, lz, 15, gameTime));
                 }
             }
             return;
@@ -254,8 +267,9 @@ public final class MarioStarPowerManager {
                     LivingEntity.class,
                     player.getBoundingBox().inflate(0.65D),
                     e -> e != player && e.isAlive()
+                            && !(e instanceof ToadEntity)
                             && !(e instanceof PiranhaPlantEntity p && p.isTamed())
-                            && (e instanceof DataDrivenMarioEntity || e instanceof Monster)
+                            && (e instanceof HostileMarioEntity || e instanceof PiranhaPlantEntity || e instanceof Monster)
             );
             for (LivingEntity enemy : touchedEnemies) {
                 Vec3 knockDir = enemy.position().subtract(player.position()).multiply(1.0D, 0.0D, 1.0D).normalize();

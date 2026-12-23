@@ -299,7 +299,24 @@ public final class PlayerPowerUpData {
             }
         });
 
-        PlayerEvent.PLAYER_QUIT.register(player -> SERVER_STATES.remove(player.getUUID()));
+        PlayerEvent.PLAYER_QUIT.register(player -> {
+            UUID uuid = player.getUUID();
+            SERVER_STATES.remove(uuid);
+            if (player.server != null) {
+                FriendlyByteBuf buf = new FriendlyByteBuf(Unpooled.buffer());
+                buf.writeUUID(uuid);
+                buf.writeVarInt(PowerUpType.NONE.ordinal());
+                buf.writeVarInt(0);
+                buf.writeVarInt(0);
+                buf.writeBoolean(false);
+                buf.writeVarInt(0);
+                NetworkManager.sendToPlayers(
+                        player.server.getPlayerList().getPlayers().stream().filter(p -> p != player).toList(),
+                        SYNC_PLAYER_POWERUP_DATA_PACKET,
+                        buf
+                );
+            }
+        });
 
         PlayerEvent.PLAYER_RESPAWN.register((newPlayer, conqueredEnd) -> {
             if (!conqueredEnd) {
@@ -388,7 +405,6 @@ public final class PlayerPowerUpData {
         }
 
         public static void initClient() {
-            ClientPlayerEvent.CLIENT_PLAYER_JOIN.register(player -> CLIENT_STATES.clear());
             ClientPlayerEvent.CLIENT_PLAYER_QUIT.register(player -> CLIENT_STATES.clear());
 
             NetworkManager.registerReceiver(NetworkManager.Side.S2C, SYNC_PLAYER_POWERUP_DATA_PACKET, (buf, context) -> {

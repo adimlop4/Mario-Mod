@@ -125,6 +125,17 @@ public final class MarioPowerUpManager {
             SERVER_STATES.remove(uuid);
             LAST_SWITCH_GAME_TIME.remove(uuid);
             LAST_COLLECT_GAME_TIME.remove(uuid);
+            if (player.server != null) {
+                FriendlyByteBuf buf = new FriendlyByteBuf(Unpooled.buffer());
+                buf.writeUUID(uuid);
+                buf.writeUtf(MarioPowerUpType.NONE.getId());
+                buf.writeUtf(MarioPowerUpType.NONE.getId());
+                NetworkManager.sendToPlayers(
+                        player.server.getPlayerList().getPlayers().stream().filter(p -> p != player).toList(),
+                        SYNC_POWERUP_PACKET,
+                        buf
+                );
+            }
         });
 
         PlayerEvent.PLAYER_JOIN.register(player -> {
@@ -307,8 +318,6 @@ public final class MarioPowerUpManager {
 
         public static void initClient() {
             ClientPlayerEvent.CLIENT_PLAYER_JOIN.register(player -> {
-                CLIENT_CURRENT_POWERUPS.clear();
-                CLIENT_RESERVE_POWERUPS.clear();
                 player.refreshDimensions();
             });
 

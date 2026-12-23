@@ -37,7 +37,21 @@ public class WalkPhoneItem extends Item implements Equipable {
     }
 
     @Override
+    public net.minecraft.world.InteractionResult useOn(net.minecraft.world.item.context.UseOnContext ctx) {
+        if (!(ctx.getLevel().getBlockState(ctx.getClickedPos()).getBlock() instanceof net.mario.mario_overworld.block.WarpPipeBlock))
+            return net.minecraft.world.InteractionResult.PASS;
+        if (ctx.getPlayer() instanceof net.minecraft.server.level.ServerPlayer p)
+            net.mario.mario_overworld.adventure.PipeNetwork.get(p.serverLevel()).select(p,ctx.getClickedPos());
+        return net.minecraft.world.InteractionResult.sidedSuccess(ctx.getLevel().isClientSide());
+    }
+
+    @Override
     public InteractionResultHolder<ItemStack> use(Level level, Player player, InteractionHand hand) {
+        if (player.isShiftKeyDown()) {
+            if (player instanceof net.minecraft.server.level.ServerPlayer p)
+                net.mario.mario_overworld.adventure.Journal.open(p);
+            return InteractionResultHolder.sidedSuccess(player.getItemInHand(hand),level.isClientSide());
+        }
         return this.swapWithEquipmentSlot(this, level, player, hand);
     }
 

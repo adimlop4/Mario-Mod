@@ -135,6 +135,16 @@ public final class CoinHudOverlay {
         MarioPowerUpGuiRenderer.renderPowerUpWidget(guiGraphics, baseX, nextY, true);
         nextY += MarioPowerUpGuiRenderer.WIDGET_HEIGHT + 6;
 
+        if (lastDelta > 0 && elapsedMs >= 0 && elapsedMs < 2400) {
+            int progress = MarioCoinData.clientProgress();
+            int x = baseX;
+            MarioUiTheme.drawBadge(guiGraphics, x, nextY, 71, badgeH, MarioUiTheme.ACCENT_GREEN);
+            guiGraphics.drawString(font, "1-UP " + progress + "/100", x + 5, nextY + 4, 0xFFE0FFEB, true);
+            guiGraphics.fill(x + 5, nextY + 14, x + 66, nextY + 16, 0xFF344754);
+            guiGraphics.fill(x + 5, nextY + 14, x + 5 + progress * 61 / 100, nextY + 16, 0xFF55FF88);
+            nextY += badgeH + 6;
+        }
+
         // 4. Badge Chronomètre Super Étoile (13,5s) avec barre de progression arc-en-ciel
         int starTicks = MarioStarPowerManager.getClientStarTicks();
         if (starTicks > 0) {

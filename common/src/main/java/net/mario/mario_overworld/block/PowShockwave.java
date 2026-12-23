@@ -191,7 +191,8 @@ public final class PowShockwave {
                 continue; // Les joueurs ne prennent pas de dégâts du POW (seulement la secousse)
             }
             if (!(entity instanceof Monster
-                    || (entity instanceof DataDrivenMarioEntity && !(entity instanceof PiranhaPlantEntity p && p.isTamed())))) {
+                    || entity instanceof net.mario.mario_overworld.entity.custom.HostileMarioEntity
+                    || (entity instanceof PiranhaPlantEntity p && !p.isTamed()))) {
                 continue;
             }
 

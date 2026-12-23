@@ -33,10 +33,13 @@ import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
 
+import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.WeakHashMap;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
@@ -61,7 +64,30 @@ public class PiranhaPoisonCloudEntity extends Entity {
     private static final EntityDataAccessor<Boolean> DATA_TAMED =
             SynchedEntityData.defineId(PiranhaPoisonCloudEntity.class, EntityDataSerializers.BOOLEAN);
 
-    private static final Set<Integer> ACTIVE_CLOUD_IDS = ConcurrentHashMap.newKeySet();
+    private static final Map<Level, Set<PiranhaPoisonCloudEntity>> ACTIVE_CLOUDS =
+            Collections.synchronizedMap(new WeakHashMap<>());
+
+    public static void initCommon() {
+        dev.architectury.event.events.common.LifecycleEvent.SERVER_STOPPED.register(server -> ACTIVE_CLOUDS.clear());
+    }
+
+    public static void clearClient() {
+        ACTIVE_CLOUDS.entrySet().removeIf(entry -> entry.getKey() == null || entry.getKey().isClientSide());
+    }
+
+    private void registerActiveCloud() {
+        ACTIVE_CLOUDS.computeIfAbsent(this.level(), k -> ConcurrentHashMap.newKeySet()).add(this);
+    }
+
+    private void unregisterActiveCloud() {
+        Set<PiranhaPoisonCloudEntity> set = ACTIVE_CLOUDS.get(this.level());
+        if (set != null) {
+            set.remove(this);
+            if (set.isEmpty()) {
+                ACTIVE_CLOUDS.remove(this.level());
+            }
+        }
+    }
 
     private int sourcePlantId = -1;
 
@@ -191,7 +217,11 @@ public class PiranhaPoisonCloudEntity extends Entity {
      * Vérifie si un Nuage Toxique actif intercepte la ligne de vue entre l'observateur et la cible.
      */
     public static boolean blocksLineOfSight(@Nullable LivingEntity observer, @Nullable Entity target) {
-        if (ACTIVE_CLOUD_IDS.isEmpty() || observer == null || target == null || observer.level() != target.level()) {
+        if (observer == null || target == null || observer.level() != target.level()) {
+            return false;
+        }
+        Set<PiranhaPoisonCloudEntity> levelClouds = ACTIVE_CLOUDS.get(observer.level());
+        if (levelClouds == null || levelClouds.isEmpty()) {
             return false;
         }
         if (observer instanceof PiranhaPlantEntity) {
@@ -200,13 +230,15 @@ public class PiranhaPoisonCloudEntity extends Entity {
         Vec3 start = observer.getEyePosition();
         Vec3 end = target.getEyePosition();
         Vec3 midEnd = target.position().add(0.0D, target.getBbHeight() * 0.5D, 0.0D);
-        AABB searchArea = new AABB(start, end).inflate(MAX_RADIUS + 0.5D);
-        List<PiranhaPoisonCloudEntity> clouds = observer.level().getEntitiesOfClass(
-                PiranhaPoisonCloudEntity.class,
-                searchArea,
-                Entity::isAlive
-        );
-        for (PiranhaPoisonCloudEntity cloud : clouds) {
+        double minX = Math.min(start.x, end.x) - (MAX_RADIUS + 0.5D);
+        double maxX = Math.max(start.x, end.x) + (MAX_RADIUS + 0.5D);
+        double minZ = Math.min(start.z, end.z) - (MAX_RADIUS + 0.5D);
+        double maxZ = Math.max(start.z, end.z) + (MAX_RADIUS + 0.5D);
+        for (PiranhaPoisonCloudEntity cloud : levelClouds) {
+            if (!cloud.isAlive() || cloud.isRemoved()) continue;
+            double cx = cloud.getX();
+            double cz = cloud.getZ();
+            if (cx < minX || cx > maxX || cz < minZ || cz > maxZ) continue;
             AABB box = cloud.getOcclusionBox();
             if (box.contains(start) || box.contains(end) || box.clip(start, end).isPresent() || box.clip(start, midEnd).isPresent()) {
                 return true;
@@ -218,7 +250,7 @@ public class PiranhaPoisonCloudEntity extends Entity {
     @Override
     public void tick() {
         super.tick();
-        ACTIVE_CLOUD_IDS.add(this.getId());
+        registerActiveCloud();
 
         if (!this.level().isClientSide() && this.tickCount >= MAX_LIFETIME_TICKS) {
             this.discard();
@@ -277,13 +309,13 @@ public class PiranhaPoisonCloudEntity extends Entity {
 
     @Override
     public void remove(Entity.RemovalReason reason) {
-        ACTIVE_CLOUD_IDS.remove(this.getId());
+        unregisterActiveCloud();
         super.remove(reason);
     }
 
     @Override
     public void onClientRemoval() {
-        ACTIVE_CLOUD_IDS.remove(this.getId());
+        unregisterActiveCloud();
         super.onClientRemoval();
     }
 

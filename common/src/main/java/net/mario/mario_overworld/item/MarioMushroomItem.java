@@ -40,7 +40,7 @@ import software.bernie.geckolib.util.GeckoLibUtil;
 public class MarioMushroomItem extends Item implements GeoAnimatable {
     private static final RawAnimation IDLE_ANIM = RawAnimation.begin().thenLoop("idle");
 
-    private final AnimatableInstanceCache geoCache = GeckoLibUtil.createInstanceCache(this);
+    private final AnimatableInstanceCache geoCache = GeckoLibUtil.createInstanceCache(this, true);
     private final MushroomType type;
 
     public enum MushroomType {

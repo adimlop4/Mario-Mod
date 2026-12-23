@@ -44,6 +44,7 @@ public final class MarioBlockHelper {
         if (level.isClientSide()) {
             return;
         }
+        net.mario.mario_overworld.entity.custom.GoombaTickCache.invalidatePowerUpBlocks(level, pos);
         SoundEvent customBump = ModSounds.getOrNull("block.mario.bump");
         if (customBump != null) {
             level.playSound(null, pos, customBump, SoundSource.BLOCKS, 0.65F, 1.0F);

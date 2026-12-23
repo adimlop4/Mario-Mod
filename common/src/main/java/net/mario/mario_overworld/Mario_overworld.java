@@ -38,6 +38,11 @@ public final class Mario_overworld {
         ModFeatures.register();
         ModStructures.register();
         MarioCoinData.initCommon();
+        net.mario.mario_overworld.util.MarioFreezeManager.initCommon();
+        net.mario.mario_overworld.entity.projectile.PiranhaPoisonCloudEntity.initCommon();
+        net.mario.mario_overworld.entity.custom.GoombaPackAI.init();
+        net.mario.mario_overworld.adventure.PipeNetwork.init();
+        net.mario.mario_overworld.adventure.Journal.init();
         MarioStarPowerManager.initCommon();
         MarioFormationManager.init();
         MarioBlockHelper.initCommon();

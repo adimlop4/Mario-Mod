@@ -70,8 +70,11 @@ public abstract class BaseMarioGeoEntity extends PathfinderMob implements GeoEnt
             double movedSq = dx * dx + dz * dz;
             double velSq = this.getDeltaMovement().horizontalDistanceSqr();
             boolean activelyMoving = !this.isPassenger()
+                    && !this.suppressMovingAnimation()
                     && (movedSq > 0.00003D || velSq > 0.00004D || (!this.getNavigation().isDone() && velSq > 0.000008D));
-            if (activelyMoving) {
+            if (this.suppressMovingAnimation()) {
+                this.serverMoveGraceTicks = 0;
+            } else if (activelyMoving) {
                 this.serverMoveGraceTicks = 3;
             } else if (this.serverMoveGraceTicks > 0) {
                 this.serverMoveGraceTicks--;
@@ -81,6 +84,10 @@ public abstract class BaseMarioGeoEntity extends PathfinderMob implements GeoEnt
                 this.entityData.set(DATA_MOVING, shouldSyncMoving);
             }
         }
+    }
+
+    protected boolean suppressMovingAnimation() {
+        return false;
     }
 
     public boolean isActuallyMoving(AnimationState<BaseMarioGeoEntity> state) {
@@ -111,8 +118,9 @@ public abstract class BaseMarioGeoEntity extends PathfinderMob implements GeoEnt
                         return PlayState.CONTINUE;
                     }
                     state.getController().setAnimationSpeed(1.0D);
-                    return PlayState.STOP;
+                    return state.getController().isPlayingTriggeredAnimation() ? PlayState.CONTINUE : PlayState.STOP;
                 })
+                .receiveTriggeredAnimations()
                 .triggerableAnim("attack", ATTACK_ANIM)
                 .triggerableAnim("stomp", STOMP_ANIM)
                 .triggerableAnim("crushed", CRUSHED_ANIM)

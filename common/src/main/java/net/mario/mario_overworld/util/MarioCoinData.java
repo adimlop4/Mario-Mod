@@ -38,6 +38,8 @@ public final class MarioCoinData {
     public static final int COINS_LOST_ON_DEATH = 100;
     public static final int COINS_FOR_ONE_UP = 100;
 
+    public static int clientProgress() { return clientProgress; }
+    private static volatile int clientProgress;
     private static volatile int clientCoins = 0;
     private static volatile int clientLives = 0;
     private static volatile long lastClientChangeTick = 0L;
@@ -73,8 +75,8 @@ public final class MarioCoinData {
         }
 
         public static void initClient() {
-            // Réinitialise l'affichage client quand on quitte ou rejoint un nouveau monde
-            ClientPlayerEvent.CLIENT_PLAYER_JOIN.register(player -> resetClientState());
+            // Réinitialise l'affichage client uniquement à la déconnexion pour éviter d'effacer
+            // des paquets S2C initiaux déjà arrivés avant CLIENT_PLAYER_JOIN sur serveur dédié.
             ClientPlayerEvent.CLIENT_PLAYER_QUIT.register(player -> resetClientState());
 
             NetworkManager.registerReceiver(NetworkManager.Side.S2C, SYNC_COINS_PACKET, (buf, context) -> {
@@ -82,9 +84,11 @@ public final class MarioCoinData {
                 int deltaCoins = buf.readVarInt();
                 int newLives = buf.readVarInt();
                 boolean triggeredOneUp = buf.readBoolean();
+                int progress = buf.isReadable() ? buf.readVarInt() : 0;
                 context.queue(() -> {
                     clientCoins = Math.max(0, newCoins);
                     clientLives = Math.max(0, newLives);
+                    clientProgress = Math.max(0, Math.min(99, progress));
                     if (deltaCoins != 0) {
                         lastClientDelta = deltaCoins;
                         lastClientChangeTick = System.currentTimeMillis();
@@ -99,6 +103,7 @@ public final class MarioCoinData {
         private static void resetClientState() {
             clientCoins = 0;
             clientLives = 0;
+            clientProgress = 0;
             lastClientDelta = 0;
             lastClientChangeTick = 0L;
             lastClientOneUpTimeMs = 0L;
@@ -217,6 +222,7 @@ public final class MarioCoinData {
             }
             boolean triggeredOneUp = false;
             if (delta > 0 && countsForOneUp) {
+                net.mario.mario_overworld.adventure.Journal.collect(serverPlayer,delta);
                 int progress = getOneUpProgress(serverPlayer) + delta;
                 while (progress >= COINS_FOR_ONE_UP) {
                     progress -= COINS_FOR_ONE_UP;
@@ -330,6 +336,7 @@ public final class MarioCoinData {
         buf.writeVarInt(deltaCoins);
         buf.writeVarInt(currentLives);
         buf.writeBoolean(triggeredOneUp);
+        buf.writeVarInt(getOneUpProgress(player));
         NetworkManager.sendToPlayer(player, SYNC_COINS_PACKET, buf);
     }
 

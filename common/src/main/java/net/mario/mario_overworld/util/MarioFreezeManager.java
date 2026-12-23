@@ -1,5 +1,7 @@
 package net.mario.mario_overworld.util;
 
+import dev.architectury.event.events.common.LifecycleEvent;
+import dev.architectury.event.events.common.PlayerEvent;
 import dev.architectury.networking.NetworkManager;
 import io.netty.buffer.Unpooled;
 import net.fabricmc.api.EnvType;
@@ -10,8 +12,10 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.core.particles.BlockParticleOption;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.network.FriendlyByteBuf;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.Entity;
@@ -20,9 +24,16 @@ import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.boss.enderdragon.EnderDragon;
 import net.minecraft.world.entity.boss.wither.WitherBoss;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Gestionnaire de l'effet Glaçon (FROZEN) causé par les Boules de Glace :
@@ -34,8 +45,56 @@ public final class MarioFreezeManager {
     public static final ResourceLocation SYNC_ENTITY_FROZEN_PACKET = Mario_overworld.id("sync_entity_frozen");
     public static final int DEFAULT_FREEZE_TICKS = 80;
     public static final float SHATTER_BONUS_DAMAGE = 4.0F;
+    private static final Map<ResourceKey<Level>, Set<Integer>> ACTIVE_FROZEN = new ConcurrentHashMap<>();
 
     private MarioFreezeManager() {
+    }
+
+    public static void initCommon() {
+        LifecycleEvent.SERVER_STOPPED.register(server -> ACTIVE_FROZEN.clear());
+        PlayerEvent.PLAYER_JOIN.register(player -> syncActiveFrozenToPlayer(player));
+        PlayerEvent.CHANGE_DIMENSION.register((player, oldLevel, newLevel) -> syncActiveFrozenToPlayer(player));
+    }
+
+    public static void trackFrozen(ServerLevel level, int entityId, int frozenTicks) {
+        if (frozenTicks > 0) {
+            ACTIVE_FROZEN.computeIfAbsent(level.dimension(), k -> ConcurrentHashMap.newKeySet()).add(entityId);
+        } else {
+            Set<Integer> ids = ACTIVE_FROZEN.get(level.dimension());
+            if (ids != null) {
+                ids.remove(entityId);
+                if (ids.isEmpty()) {
+                    ACTIVE_FROZEN.remove(level.dimension());
+                }
+            }
+        }
+    }
+
+    private static void syncActiveFrozenToPlayer(ServerPlayer player) {
+        if (player == null || !(player.level() instanceof ServerLevel serverLevel)) {
+            return;
+        }
+        Set<Integer> ids = ACTIVE_FROZEN.get(serverLevel.dimension());
+        if (ids == null || ids.isEmpty()) {
+            return;
+        }
+        List<Integer> stale = null;
+        for (int entityId : ids) {
+            Entity entity = serverLevel.getEntity(entityId);
+            if (entity instanceof LivingEntity living && living.isAlive() && isFrozen(living)) {
+                int ticks = getFrozenTicks(living);
+                FriendlyByteBuf buf = new FriendlyByteBuf(Unpooled.buffer());
+                buf.writeVarInt(entityId);
+                buf.writeVarInt(ticks);
+                NetworkManager.sendToPlayer(player, SYNC_ENTITY_FROZEN_PACKET, buf);
+            } else {
+                if (stale == null) stale = new ArrayList<>();
+                stale.add(entityId);
+            }
+        }
+        if (stale != null) {
+            ids.removeAll(stale);
+        }
     }
 
     @Environment(EnvType.CLIENT)
@@ -210,9 +269,20 @@ public final class MarioFreezeManager {
         if (serverLevel.getServer() == null) {
             return;
         }
+        int clamped = Math.max(0, frozenTicks);
+        trackFrozen(serverLevel, entity.getId(), clamped);
         FriendlyByteBuf buf = new FriendlyByteBuf(Unpooled.buffer());
         buf.writeVarInt(entity.getId());
-        buf.writeVarInt(Math.max(0, frozenTicks));
-        NetworkManager.sendToPlayers(serverLevel.players(), SYNC_ENTITY_FROZEN_PACKET, buf);
+        buf.writeVarInt(clamped);
+        List<ServerPlayer> nearby = new ArrayList<>();
+        double maxDistSq = 96.0D * 96.0D;
+        for (ServerPlayer player : serverLevel.players()) {
+            if (clamped == 0 || player.distanceToSqr(entity) <= maxDistSq) {
+                nearby.add(player);
+            }
+        }
+        if (!nearby.isEmpty()) {
+            NetworkManager.sendToPlayers(nearby, SYNC_ENTITY_FROZEN_PACKET, buf);
+        }
     }
 }

@@ -3,7 +3,11 @@ param(
     [int]$TimeoutSeconds = 180,
     [ValidateSet("fabric", "forge")]
     [string]$Loader = "fabric",
-    [switch]$Isolated
+    [switch]$Isolated,
+    [switch]$Dedicated,
+    [switch]$ServerTest,
+    [string]$ServerLevelName = "Bench",
+    [switch]$AcceptEula
 )
 
 Set-Location -LiteralPath $PSScriptRoot
@@ -17,6 +21,16 @@ function Stop-MinecraftClient($Wrapper) {
     }
 }
 
+if ($ServerTest) {
+    if (-not $AcceptEula) { throw "Read https://aka.ms/MinecraftEULA and supply -AcceptEula only if you agree." }
+    & "$PSScriptRoot/tools/test-server.ps1" -Loader $Loader -TimeoutSeconds $TimeoutSeconds -LevelName $ServerLevelName -AcceptEula
+    exit $LASTEXITCODE
+}
+if ($Dedicated) {
+    if (-not $AcceptEula) { throw "Read https://aka.ms/MinecraftEULA and supply -AcceptEula only if you agree." }
+    & "$PSScriptRoot/tools/test-dedicated.ps1" -Loader $Loader -TimeoutSeconds $TimeoutSeconds -AcceptEula
+    exit $LASTEXITCODE
+}
 $Task = ":${Loader}:runClient"
 $LogPath = "$Loader\run\logs\latest.log"
 $Extra = ""

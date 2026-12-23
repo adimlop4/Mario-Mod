@@ -1,6 +1,7 @@
 package net.mario.mario_overworld.entity.custom;
 
-import net.mario.mario_overworld.client.compat.DynamicLightTracker;
+import dev.architectury.utils.Env;
+import dev.architectury.utils.EnvExecutor;
 import net.mario.mario_overworld.data.MobDefinition;
 import net.mario.mario_overworld.entity.base.BaseMarioGeoEntity;
 import net.mario.mario_overworld.entity.projectile.KoopaShellEntity;
@@ -186,6 +187,10 @@ public class DataDrivenMarioEntity extends BaseMarioGeoEntity {
     int postChaseLookoutTicks = 0;
     Vec3 postChaseLookoutPos = null;
 
+    public boolean isInShell() {
+        return this.entityData.get(DATA_IN_SHELL);
+    }
+
     public boolean isTowerTop() {
         return this.isInGoombaTower() && this.getPassengers().isEmpty();
     }
@@ -205,7 +210,7 @@ public class DataDrivenMarioEntity extends BaseMarioGeoEntity {
     Vec3 packIntelTargetVel = Vec3.ZERO;
     int packIntelTicks = 0;
     private int packIntelSpotterId = -1;
-    private int packBroadcastCooldown = 0;
+    int packBroadcastCooldown = 0;
     private static final UUID MOB_POWERUP_HEALTH_UUID = UUID.fromString("e3f1a6b8-23a1-4b22-a1a7-71c895b42e11");
     // Mémoire de riposte persistante (ex: contre une Plante Piranha tourelle, un Loup, un Squelette, etc.)
     private int retaliationTargetId = -1;
@@ -236,6 +241,9 @@ public class DataDrivenMarioEntity extends BaseMarioGeoEntity {
         this.setPathfindingMalus(BlockPathTypes.LAVA, -1.0F);
         this.setPathfindingMalus(BlockPathTypes.DANGER_FIRE, -1.0F);
         this.setPathfindingMalus(BlockPathTypes.DAMAGE_FIRE, -1.0F);
+        this.setPathfindingMalus(BlockPathTypes.DAMAGE_OTHER, -1.0F);
+        this.setPathfindingMalus(BlockPathTypes.DANGER_OTHER, 8.0F);
+        this.setPathfindingMalus(BlockPathTypes.DANGER_POWDER_SNOW, -1.0F);
         this.setupGoalsFromDefinition();
     }
 
@@ -464,8 +472,15 @@ public class DataDrivenMarioEntity extends BaseMarioGeoEntity {
     public float clientGazePupilY = 0.0F;
     public float clientGazeHeadYaw = 0.0F;
     public float clientGazeHeadPitch = 0.0F;
-    public int clientWanderGazeTimer = 0;
-    public long clientWanderNextChangeMs = 0L;
+    public int clientWanderNextTick;
+    public float clientGazeConvergence;
+    // Horloge locale à l'entité, partagée par les passes de rendu d'une même image.
+    public double clientLastPoseTime = -1.0D;
+    public float clientRetraction;
+    public float clientFaceplantBlend;
+    public float clientStunnedBlend;
+    public float clientSleepBlend;
+    public float clientInhaleSwell;
     public float clientWanderTargetHeadYaw = 0.0F;
     public float clientWanderTargetHeadPitch = 0.0F;
     public float clientWanderTargetPupilX = 0.0F;
@@ -1659,14 +1674,14 @@ public class DataDrivenMarioEntity extends BaseMarioGeoEntity {
         if (this.level().isClientSide()) {
             int light = this.getDynamicLightLevel();
             if (light > 0 && this.isAlive()) {
-                DynamicLightTracker.updateEntityLight(
-                        this.getId(),
-                        this.getX(),
-                        this.getY() + 0.5D,
-                        this.getZ(),
-                        light,
-                        this.level().getGameTime()
-                );
+                int lightId = this.getId();
+                double lx = this.getX();
+                double ly = this.getY() + 0.5D;
+                double lz = this.getZ();
+                long gameTime = this.level().getGameTime();
+                EnvExecutor.runInEnv(Env.CLIENT, () -> () ->
+                        net.mario.mario_overworld.client.compat.DynamicLightTracker.updateEntityLight(
+                                lightId, lx, ly, lz, light, gameTime));
             }
         }
 
@@ -1818,19 +1833,50 @@ public class DataDrivenMarioEntity extends BaseMarioGeoEntity {
                 || dyPrev < -0.015D;
     }
 
+    private int losCacheTick = Integer.MIN_VALUE;
+    private int losCacheTargetId = -1;
+    private boolean losCacheResult = false;
+    private int lastStompCheckTick = Integer.MIN_VALUE;
+
+    @Override
+    public boolean hasLineOfSight(Entity target) {
+        if (target == null) return false;
+        if (!this.level().isClientSide()) {
+            int tid = target.getId();
+            if (this.losCacheTick == this.tickCount && this.losCacheTargetId == tid) {
+                return this.losCacheResult;
+            }
+            boolean res = super.hasLineOfSight(target);
+            this.losCacheTick = this.tickCount;
+            this.losCacheTargetId = tid;
+            this.losCacheResult = res;
+            return res;
+        }
+        return super.hasLineOfSight(target);
+    }
+
     private boolean tryDetectPlayerStomp() {
         if (this.level().isClientSide() || !this.isAlive() || this.isCrushed() || this.definition == null || this.definition.behavior == null
                 || !this.definition.behavior.stompable || this.stompCooldown > 0) {
             return false;
         }
-        List<Player> playersAbove = this.level().getEntitiesOfClass(
-                Player.class,
-                this.getBoundingBox().inflate(0.05D, 0.28D, 0.05D),
-                this::isPlayerStompingFromAbove
-        );
-        if (!playersAbove.isEmpty()) {
-            this.onStompedBy(playersAbove.get(0));
-            return true;
+        if (this.lastStompCheckTick == this.tickCount) {
+            return false;
+        }
+        this.lastStompCheckTick = this.tickCount;
+        if (this.level() instanceof ServerLevel serverLevel) {
+            List<Player> airborne = GoombaTickCache.getAirbornePlayers(serverLevel);
+            if (airborne.isEmpty()) {
+                return false;
+            }
+            net.minecraft.world.phys.AABB stompBox = this.getBoundingBox().inflate(0.05D, 0.28D, 0.05D);
+            for (Player p : airborne) {
+                if (p.getBoundingBox().intersects(stompBox) && this.isPlayerStompingFromAbove(p)) {
+                    this.onStompedBy(p);
+                    return true;
+                }
+            }
+            return false;
         }
         return false;
     }
@@ -1957,6 +2003,10 @@ public class DataDrivenMarioEntity extends BaseMarioGeoEntity {
         root.packIntelTargetVel = vel != null ? vel : Vec3.ZERO;
         root.packIntelTicks = 200;
         root.lastKnownTargetPos = pos;
+        if (root instanceof GoombaEntity goomba) {
+            GoombaPackAI.relay(goomba, target, pos, vel, this::isSamePackSpecies);
+            return;
+        }
 
         Queue<DataDrivenMarioEntity> queue = new ArrayDeque<>();
         Set<Integer> visited = new HashSet<>();
@@ -2234,24 +2284,26 @@ public class DataDrivenMarioEntity extends BaseMarioGeoEntity {
 
             Entity rawSuspect = this.suspiciousTargetId != -1 ? this.level().getEntity(this.suspiciousTargetId) : null;
             LivingEntity suspect = (rawSuspect instanceof LivingEntity living && this.isValidAttackTarget(living)) ? living : null;
-            LivingEntity seenCandidate = suspect != null && this.hasLineOfSight(suspect)
+            boolean canSeeSuspect = suspect != null && this.hasLineOfSight(suspect);
+            LivingEntity seenCandidate = canSeeSuspect
                     ? suspect
                     : this.findVisibleSuspectInRange(detectionRange, false);
 
             if (suspect != null) {
                 double suspectDist = this.distanceTo(suspect);
-                if (this.hasLineOfSight(suspect) && suspectDist <= this.getNoticeableConfirmDistance(suspect)) {
+                if (canSeeSuspect && suspectDist <= this.getNoticeableConfirmDistance(suspect)) {
                     this.lastKnownTargetPos = suspect.position();
-                } else if (!this.hasLineOfSight(suspect) && suspectDist <= this.getEffectiveAudibleRange(suspect)) {
+                } else if (!canSeeSuspect && suspectDist <= this.getEffectiveAudibleRange(suspect)) {
                     this.lastKnownTargetPos = suspect.position();
                 }
             } else if (seenCandidate != null && this.distanceTo(seenCandidate) <= this.getNoticeableConfirmDistance(seenCandidate)) {
                 this.suspiciousTargetId = seenCandidate.getId();
                 this.lastKnownTargetPos = seenCandidate.position();
                 suspect = seenCandidate;
+                canSeeSuspect = true;
             }
 
-            Vec3 lookTarget = (suspect != null && (this.hasLineOfSight(suspect) || this.suspiciousPauseTicks > 0))
+            Vec3 lookTarget = (suspect != null && (canSeeSuspect || this.suspiciousPauseTicks > 0))
                     ? suspect.position()
                     : (this.lastKnownTargetPos != null ? this.lastKnownTargetPos : this.suspiciousSoundPos);
             this.faceWorldPosSmooth(lookTarget, 0.24F);
@@ -2269,13 +2321,8 @@ public class DataDrivenMarioEntity extends BaseMarioGeoEntity {
                 }
             }
 
-            // Confirmation visuelle "!" :
-            // - Au contact immédiat (reflexContact <= 1.65m)
-            // - Après s'être réveillé avec "?" (wokeFromSleepToAttack) dès la fin du temps d'arrêt
-            // - Lorsqu'il a entendu un son et voit enfin véritablement la cible (soundSightConfirmed -> fonce en meute !)
-            // - Ou après ~1.5s d'arrêt + avancée vers le lieu suspecté quand la cible reste assez proche pour être remarquée
-            LivingEntity confirmTarget = (suspect != null && this.hasLineOfSight(suspect)) ? suspect : seenCandidate;
-            if (confirmTarget != null && this.hasLineOfSight(confirmTarget) && this.distanceTo(confirmTarget) <= detectionRange) {
+            LivingEntity confirmTarget = canSeeSuspect ? suspect : seenCandidate;
+            if (confirmTarget != null && (confirmTarget == suspect ? canSeeSuspect : this.hasLineOfSight(confirmTarget)) && this.distanceTo(confirmTarget) <= detectionRange) {
                 double dist = this.distanceTo(confirmTarget);
                 double horizDist = Math.sqrt(this.distanceToSqr(confirmTarget.getX(), this.getY(), confirmTarget.getZ()));
                 double heightDiff = confirmTarget.getY() - this.getY();
@@ -2308,19 +2355,32 @@ public class DataDrivenMarioEntity extends BaseMarioGeoEntity {
             return;
         }
 
-        // 2. Recherche de cibles à portée visuelle ou auditive continue (mouvement non-furtif)
-        List<LivingEntity> nearbyTargets = this.level().getEntitiesOfClass(
-                LivingEntity.class,
-                this.getBoundingBox().inflate(detectionRange, 16.0D, detectionRange),
-                e -> this.isValidAttackTarget(e)
-                        && isWithinScanRange(e)
-                        && this.distanceToSqr(e) <= detectionRange * detectionRange
-        );
-        if (nearbyTargets.isEmpty()) {
+        // 2. Recherche de cibles à portée visuelle ou auditive continue (mouvement non-furtif, échelonnée)
+        if (((this.tickCount + this.getId()) & 3) != 0) {
             return;
         }
-
-        LivingEntity candidate = this.nearestEntity(nearbyTargets);
+        List<LivingEntity> pool = (this.level() instanceof ServerLevel sl && this instanceof GoombaEntity)
+                ? GoombaTickCache.getNonGoombaLiving(sl, this.getBoundingBox().inflate(detectionRange, 16.0D, detectionRange))
+                : this.level().getEntitiesOfClass(
+                        LivingEntity.class,
+                        this.getBoundingBox().inflate(detectionRange, 16.0D, detectionRange),
+                        e -> this.isValidAttackTarget(e)
+                                && isWithinScanRange(e)
+                                && this.distanceToSqr(e) <= detectionRange * detectionRange
+                );
+        double maxDistSq = detectionRange * detectionRange;
+        LivingEntity candidate = null;
+        double bestDistSq = Double.MAX_VALUE;
+        for (LivingEntity e : pool) {
+            double dSq = this.distanceToSqr(e);
+            if (dSq <= maxDistSq && dSq < bestDistSq && this.isValidAttackTarget(e) && isWithinScanRange(e)) {
+                bestDistSq = dSq;
+                candidate = e;
+            }
+        }
+        if (candidate == null) {
+            return;
+        }
         if (this.unconfirmedSuspectId != -1 && candidate.getId() == this.unconfirmedSuspectId && this.unconfirmedSuspectCooldown > 0) {
             return;
         }
@@ -2782,14 +2842,32 @@ public class DataDrivenMarioEntity extends BaseMarioGeoEntity {
     }
 
     @Override
+    protected boolean suppressMovingAnimation() {
+        if (this.isCrushed()) return true;
+        int st = this.getGoombaState();
+        return st == GOOMBA_STATE_STUNNED || st == GOOMBA_STATE_FACEPLANT || st == GOOMBA_STATE_SLEEPING;
+    }
+
+    @Override
+    public void playActionAnim(String animName) {
+        if ("attack".equals(animName) && !this.isGoomba()) {
+            return;
+        }
+        super.playActionAnim(animName);
+    }
+
+    @Override
     public void playQuirkAnim() {
         if (!this.level().isClientSide()) {
+            if (!this.isGoomba()) {
+                return;
+            }
             // RÈGLE D'OR : Dans une tour, SEUL celui au sommet peut jouer "quirk" !
             if (this.isInGoombaTower() && this.getTowerTopGoomba() != this) {
                 return;
             }
             this.entityData.set(DATA_IS_QUIRK, true);
-            this.quirkDurationTicks = QUESTION_DURATION_TICKS;
+            this.quirkDurationTicks = 50;
             super.playQuirkAnim();
         }
     }
@@ -2866,12 +2944,23 @@ public class DataDrivenMarioEntity extends BaseMarioGeoEntity {
         if (isGhostMob && this.entityData.get(DATA_IS_SHY)) {
             return;
         }
-        List<LivingEntity> collidingTargets = this.level().getEntitiesOfClass(
-                LivingEntity.class,
-                this.getBoundingBox().inflate(0.06D),
-                e -> this.isValidAttackTarget(e) && (!isGhostMob || e instanceof Player)
-        );
+        net.minecraft.world.phys.AABB contactBox = this.getBoundingBox().inflate(0.06D);
+        List<LivingEntity> collidingTargets;
+        if (this.level() instanceof ServerLevel sl && this instanceof GoombaEntity) {
+            List<LivingEntity> pool = GoombaTickCache.getNonGoombaLiving(sl, contactBox);
+            if (pool.isEmpty()) return;
+            collidingTargets = pool;
+        } else {
+            collidingTargets = this.level().getEntitiesOfClass(
+                    LivingEntity.class,
+                    contactBox,
+                    e -> this.isValidAttackTarget(e) && (!isGhostMob || e instanceof Player)
+            );
+        }
         for (LivingEntity victim : collidingTargets) {
+            if (!this.isValidAttackTarget(victim) || (isGhostMob && !(victim instanceof Player))) {
+                continue;
+            }
             // Si le joueur est au-dessus de la ligne de Stomp (ou en période de grâce de rebond, ou en Charge au sol),
             // il écrase le mob et ne subit JAMAIS de dégâts de contact !
             if (victim instanceof Player playerVictim) {
@@ -3056,7 +3145,7 @@ public class DataDrivenMarioEntity extends BaseMarioGeoEntity {
      */
     private void tickGhostGroupWander() {
         this.entityData.set(DATA_IS_SHY, false);
-        this.entityData.set(DATA_IS_CHASING, true);
+        this.entityData.set(DATA_IS_CHASING, false);
 
         if (this.wanderChangeTimer <= 0) {
             this.wanderChangeTimer = 50 + this.random.nextInt(60);
@@ -3342,6 +3431,9 @@ public class DataDrivenMarioEntity extends BaseMarioGeoEntity {
                     this.discard();
                 }
             } else {
+                if (this instanceof GoombaEntity goomba && player instanceof net.minecraft.server.level.ServerPlayer sp) {
+                    goomba.recordDefeat(sp, true);
+                }
                 // Si ce Goomba était posé sur un autre Goomba :
                 // - En saut normal : on protège brièvement (6 ticks) celui d'en dessous pour enchaîner un rebond propre.
                 // - En Charge au sol : aucun délai (0 tick) pour que le joueur écrase toute la pile d'un seul trait !
@@ -3355,7 +3447,7 @@ public class DataDrivenMarioEntity extends BaseMarioGeoEntity {
                 // Comme pour les briques vides : si on écrase un Goomba qui porte d'autres Goombas au-dessus de lui,
                 // tous les Goombas empilés au-dessus sont écrasés en cascade en même temps !
                 if (this.isVehicle()) {
-                    this.crushPassengersAbove();
+                    this.crushPassengersAbove(player instanceof ServerPlayer sp ? sp : null);
                 }
 
                 this.crushGoombaNow();
@@ -3377,20 +3469,26 @@ public class DataDrivenMarioEntity extends BaseMarioGeoEntity {
         this.getNavigation().stop();
         this.setTarget(null);
         this.setDeltaMovement(0.0D, Math.min(0.0D, this.getDeltaMovement().y), 0.0D);
-        this.playActionAnim("crushed");
     }
 
     /**
      * Écrase en cascade tous les Goombas empilés au-dessus de ce Goomba !
      */
     public void crushPassengersAbove() {
+        this.crushPassengersAbove(null);
+    }
+
+    public void crushPassengersAbove(@Nullable ServerPlayer stompPlayer) {
         if (!this.isVehicle()) {
             return;
         }
         for (Entity passenger : List.copyOf(this.getPassengers())) {
             passenger.stopRiding();
             if (passenger instanceof DataDrivenMarioEntity upperGoomba && upperGoomba.isAlive() && !upperGoomba.isCrushed()) {
-                upperGoomba.crushPassengersAbove();
+                if (stompPlayer != null && upperGoomba instanceof GoombaEntity riderGoomba) {
+                    riderGoomba.recordDefeat(stompPlayer, true);
+                }
+                upperGoomba.crushPassengersAbove(stompPlayer);
                 upperGoomba.crushGoombaNow();
             }
         }
@@ -3707,9 +3805,16 @@ public class DataDrivenMarioEntity extends BaseMarioGeoEntity {
         if ("ghost".equals(aiType) || "passive".equals(aiType)) {
             return false;
         }
+        if (this.isPassenger()) {
+            return false;
+        }
         DataDrivenMarioEntity bottom = this.getTowerBottomGoomba();
         if (bottom != this) {
             return bottom.onSoundEventHeard(event, context, pos);
+        }
+        if ((this.entityData.get(DATA_IS_CHASING) || this.getTarget() != null)
+                && (context == null || context.sourceEntity() != this.getTarget())) {
+            return false;
         }
         if (!canReactToAlert()) {
             return false;

@@ -68,8 +68,32 @@ public abstract class LivingEntityMixin implements MarioFrozenAccess {
         }
 
         this.mario_overworld$frozenTicks--;
-        if (this.mario_overworld$frozenTicks <= 0 && !self.level().isClientSide() && self.level() instanceof ServerLevel serverLevel) {
-            MarioFreezeManager.syncFrozenState(serverLevel, self, 0);
+        if (!self.level().isClientSide() && self.level() instanceof ServerLevel serverLevel) {
+            if (this.mario_overworld$frozenTicks <= 0) {
+                MarioFreezeManager.syncFrozenState(serverLevel, self, 0);
+            } else if (this.mario_overworld$frozenTicks % 20 == 0) {
+                MarioFreezeManager.syncFrozenState(serverLevel, self, this.mario_overworld$frozenTicks);
+            } else {
+                MarioFreezeManager.trackFrozen(serverLevel, self.getId(), this.mario_overworld$frozenTicks);
+            }
+        }
+    }
+
+    @Inject(method = "addAdditionalSaveData", at = @At("TAIL"))
+    private void mario_overworld$saveFrozenTicks(net.minecraft.nbt.CompoundTag compound, CallbackInfo ci) {
+        if (this.mario_overworld$frozenTicks > 0) {
+            compound.putInt("MarioFrozenTicks", this.mario_overworld$frozenTicks);
+        }
+    }
+
+    @Inject(method = "readAdditionalSaveData", at = @At("TAIL"))
+    private void mario_overworld$loadFrozenTicks(net.minecraft.nbt.CompoundTag compound, CallbackInfo ci) {
+        if (compound.contains("MarioFrozenTicks")) {
+            this.mario_overworld$frozenTicks = Math.max(0, compound.getInt("MarioFrozenTicks"));
+            LivingEntity self = (LivingEntity) (Object) this;
+            if (this.mario_overworld$frozenTicks > 0 && !self.level().isClientSide() && self.level() instanceof ServerLevel serverLevel) {
+                MarioFreezeManager.trackFrozen(serverLevel, self.getId(), this.mario_overworld$frozenTicks);
+            }
         }
     }
 

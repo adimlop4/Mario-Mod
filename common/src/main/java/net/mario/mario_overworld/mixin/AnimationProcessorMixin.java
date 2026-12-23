@@ -86,11 +86,11 @@ public abstract class AnimationProcessorMixin<T extends GeoAnimatable> {
         Map<String, BonePose> previousFramePoses = tracker.previousFramePoses;
         previousFramePoses.clear();
         if (this.reloadAnimations) {
-            tracker.lastDrivenBonesByController.clear();
+            tracker.lastDrivenChannelsByController.clear();
             tracker.releasingBones.clear();
         }
-        for (Set<String> names : tracker.lastDrivenBonesByController.values()) {
-            for (String name : names) {
+        for (Map<String, Integer> boneMasks : tracker.lastDrivenChannelsByController.values()) {
+            for (String name : boneMasks.keySet()) {
                 BoneSnapshot s = boneSnapshots.get(name);
                 if (s == null || previousFramePoses.containsKey(name)) continue;
                 previousFramePoses.put(name, new BonePose(
@@ -115,24 +115,8 @@ public abstract class AnimationProcessorMixin<T extends GeoAnimatable> {
             state.withController(controller);
             controller.process(model, state, this.bones, boneSnapshots, animTime, crashWhenCantFindBone);
 
-            if (controllerIndex > 0 && access.mario_overworld$isActivelyAnimating()) {
-                Set<String> activeBones = access.mario_overworld$getActiveAnimatedBoneNames();
-                Set<String> previous = tracker.lastDrivenBonesByController.get(controllerKey);
-                if (previous == null || !previous.equals(activeBones)) {
-                    tracker.lastDrivenBonesByController.put(controllerKey, new HashSet<>(activeBones));
-                }
-                for (String name : activeBones) tracker.releasingBones.remove(name);
-            } else if (controllerIndex > 0) {
-                Set<String> released = tracker.lastDrivenBonesByController.remove(controllerKey);
-                if (released != null) {
-                    for (String name : released) {
-                        BonePose pose = previousFramePoses.get(name);
-                        if (pose != null && !BlockbenchAnimationHelper.shouldSnapBoneReset(name)) {
-                            tracker.releasingBones.put(name, new OverlayReleaseState(pose, animTime));
-                        }
-                    }
-                }
-            }
+            Map<String, Integer> overlayChannels = (controllerIndex > 0 && access.mario_overworld$isActivelyAnimating())
+                    ? new java.util.HashMap<>() : null;
 
             EasingType easingType = access.mario_overworld$getOverrideEasing(animatable);
 
@@ -151,6 +135,7 @@ public abstract class AnimationProcessorMixin<T extends GeoAnimatable> {
                 AnimationPoint scaleYPoint = boneAnimation.scaleYQueue().poll();
                 AnimationPoint scaleZPoint = boneAnimation.scaleZQueue().poll();
 
+                int drivenMask = 0;
                 if (rotXPoint != null && rotYPoint != null && rotZPoint != null) {
                     bone.setRotX((float) EasingType.lerpWithOverride(rotXPoint, easingType) + initialSnapshot.getRotX());
                     bone.setRotY((float) EasingType.lerpWithOverride(rotYPoint, easingType) + initialSnapshot.getRotY());
@@ -158,6 +143,7 @@ public abstract class AnimationProcessorMixin<T extends GeoAnimatable> {
                     snapshot.updateRotation(bone.getRotX(), bone.getRotY(), bone.getRotZ());
                     snapshot.startRotAnim();
                     bone.markRotationAsChanged();
+                    drivenMask |= ManagerBlendTracker.MASK_ROT;
                 }
 
                 if (posXPoint != null && posYPoint != null && posZPoint != null) {
@@ -167,6 +153,7 @@ public abstract class AnimationProcessorMixin<T extends GeoAnimatable> {
                     snapshot.updateOffset(bone.getPosX(), bone.getPosY(), bone.getPosZ());
                     snapshot.startPosAnim();
                     bone.markPositionAsChanged();
+                    drivenMask |= ManagerBlendTracker.MASK_POS;
                 }
 
                 if (scaleXPoint != null && scaleYPoint != null && scaleZPoint != null) {
@@ -176,6 +163,29 @@ public abstract class AnimationProcessorMixin<T extends GeoAnimatable> {
                     snapshot.updateScale(bone.getScaleX(), bone.getScaleY(), bone.getScaleZ());
                     snapshot.startScaleAnim();
                     bone.markScaleAsChanged();
+                    drivenMask |= ManagerBlendTracker.MASK_SCALE;
+                }
+
+                if (overlayChannels != null && drivenMask != 0) {
+                    overlayChannels.merge(bone.getName(), drivenMask, (a, b) -> a | b);
+                }
+            }
+
+            if (controllerIndex > 0 && overlayChannels != null) {
+                tracker.lastDrivenChannelsByController.put(controllerKey, overlayChannels);
+                for (String name : overlayChannels.keySet()) {
+                    tracker.releasingBones.remove(name);
+                }
+            } else if (controllerIndex > 0) {
+                Map<String, Integer> released = tracker.lastDrivenChannelsByController.remove(controllerKey);
+                if (released != null) {
+                    for (var entry : released.entrySet()) {
+                        String name = entry.getKey();
+                        BonePose pose = previousFramePoses.get(name);
+                        if (pose != null && !BlockbenchAnimationHelper.shouldSnapBoneReset(name)) {
+                            tracker.releasingBones.put(name, new OverlayReleaseState(pose, animTime, entry.getValue()));
+                        }
+                    }
                 }
             }
 
@@ -199,7 +209,8 @@ public abstract class AnimationProcessorMixin<T extends GeoAnimatable> {
                     tracker.releasingBones.remove(boneName);
                 } else {
                     double w = BlockbenchAnimationHelper.easeInOutSine(elapsed / BlockbenchAnimationHelper.DEFAULT_SMOOTH_RESET_TICKS);
-                    if (bone.hasRotationChanged()) {
+                    int mask = release.channelMask();
+                    if ((mask & ManagerBlendTracker.MASK_ROT) != 0 && bone.hasRotationChanged()) {
                         double startRX = BlockbenchAnimationHelper.shortestAngleStart(release.pose().rotX(), bone.getRotX());
                         double startRY = BlockbenchAnimationHelper.shortestAngleStart(release.pose().rotY(), bone.getRotY());
                         double startRZ = BlockbenchAnimationHelper.shortestAngleStart(release.pose().rotZ(), bone.getRotZ());
@@ -208,13 +219,13 @@ public abstract class AnimationProcessorMixin<T extends GeoAnimatable> {
                         bone.setRotZ((float) Interpolations.lerp(startRZ, bone.getRotZ(), w));
                         saveSnapshot.updateRotation(bone.getRotX(), bone.getRotY(), bone.getRotZ());
                     }
-                    if (bone.hasPositionChanged()) {
+                    if ((mask & ManagerBlendTracker.MASK_POS) != 0 && bone.hasPositionChanged()) {
                         bone.setPosX((float) Interpolations.lerp(release.pose().posX(), bone.getPosX(), w));
                         bone.setPosY((float) Interpolations.lerp(release.pose().posY(), bone.getPosY(), w));
                         bone.setPosZ((float) Interpolations.lerp(release.pose().posZ(), bone.getPosZ(), w));
                         saveSnapshot.updateOffset(bone.getPosX(), bone.getPosY(), bone.getPosZ());
                     }
-                    if (bone.hasScaleChanged()) {
+                    if ((mask & ManagerBlendTracker.MASK_SCALE) != 0 && bone.hasScaleChanged()) {
                         bone.setScaleX((float) Interpolations.lerp(release.pose().scaleX(), bone.getScaleX(), w));
                         bone.setScaleY((float) Interpolations.lerp(release.pose().scaleY(), bone.getScaleY(), w));
                         bone.setScaleZ((float) Interpolations.lerp(release.pose().scaleZ(), bone.getScaleZ(), w));
@@ -239,10 +250,7 @@ public abstract class AnimationProcessorMixin<T extends GeoAnimatable> {
                 bone.setRotX((float) Interpolations.lerp(startRX, initialSnapshot.getRotX(), easedPct));
                 bone.setRotY((float) Interpolations.lerp(startRY, initialSnapshot.getRotY(), easedPct));
                 bone.setRotZ((float) Interpolations.lerp(startRZ, initialSnapshot.getRotZ(), easedPct));
-
-                if (rawPct >= 1.0D) {
-                    saveSnapshot.updateRotation(bone.getRotX(), bone.getRotY(), bone.getRotZ());
-                }
+                saveSnapshot.updateRotation(bone.getRotX(), bone.getRotY(), bone.getRotZ());
             }
 
             if (!bone.hasPositionChanged()) {
@@ -257,10 +265,7 @@ public abstract class AnimationProcessorMixin<T extends GeoAnimatable> {
                 bone.setPosX((float) Interpolations.lerp(saveSnapshot.getOffsetX(), initialSnapshot.getOffsetX(), easedPct));
                 bone.setPosY((float) Interpolations.lerp(saveSnapshot.getOffsetY(), initialSnapshot.getOffsetY(), easedPct));
                 bone.setPosZ((float) Interpolations.lerp(saveSnapshot.getOffsetZ(), initialSnapshot.getOffsetZ(), easedPct));
-
-                if (rawPct >= 1.0D) {
-                    saveSnapshot.updateOffset(bone.getPosX(), bone.getPosY(), bone.getPosZ());
-                }
+                saveSnapshot.updateOffset(bone.getPosX(), bone.getPosY(), bone.getPosZ());
             }
 
             if (!bone.hasScaleChanged()) {
@@ -275,10 +280,7 @@ public abstract class AnimationProcessorMixin<T extends GeoAnimatable> {
                 bone.setScaleX((float) Interpolations.lerp(saveSnapshot.getScaleX(), initialSnapshot.getScaleX(), easedPct));
                 bone.setScaleY((float) Interpolations.lerp(saveSnapshot.getScaleY(), initialSnapshot.getScaleY(), easedPct));
                 bone.setScaleZ((float) Interpolations.lerp(saveSnapshot.getScaleZ(), initialSnapshot.getScaleZ(), easedPct));
-
-                if (rawPct >= 1.0D) {
-                    saveSnapshot.updateScale(bone.getScaleX(), bone.getScaleY(), bone.getScaleZ());
-                }
+                saveSnapshot.updateScale(bone.getScaleX(), bone.getScaleY(), bone.getScaleZ());
             }
         }
 

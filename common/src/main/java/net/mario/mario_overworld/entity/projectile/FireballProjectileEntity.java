@@ -1,6 +1,7 @@
 package net.mario.mario_overworld.entity.projectile;
 
-import net.mario.mario_overworld.client.compat.DynamicLightTracker;
+import dev.architectury.utils.Env;
+import dev.architectury.utils.EnvExecutor;
 import net.mario.mario_overworld.registry.ModEntities;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -59,14 +60,14 @@ public class FireballProjectileEntity extends BouncingMarioProjectileEntity {
             return;
         }
         if (this.level().isClientSide()) {
-            DynamicLightTracker.updateEntityLight(
-                    this.getId(),
-                    this.getX(),
-                    this.getY() + 0.2D,
-                    this.getZ(),
-                    14,
-                    this.level().getGameTime()
-            );
+            int lightId = this.getId();
+            double lx = this.getX();
+            double ly = this.getY() + 0.2D;
+            double lz = this.getZ();
+            long gameTime = this.level().getGameTime();
+            EnvExecutor.runInEnv(Env.CLIENT, () -> () ->
+                    net.mario.mario_overworld.client.compat.DynamicLightTracker.updateEntityLight(
+                            lightId, lx, ly, lz, 14, gameTime));
         } else if (this.tickCount % 4 == 0) {
             this.tryCookDroppedItems();
         }
@@ -120,7 +121,11 @@ public class FireballProjectileEntity extends BouncingMarioProjectileEntity {
 
     @Override
     public void onClientRemoval() {
-        DynamicLightTracker.removeEntityLight(this.getId());
+        if (this.level().isClientSide()) {
+            int lightId = this.getId();
+            EnvExecutor.runInEnv(Env.CLIENT, () -> () ->
+                    net.mario.mario_overworld.client.compat.DynamicLightTracker.removeEntityLight(lightId));
+        }
         super.onClientRemoval();
     }
 

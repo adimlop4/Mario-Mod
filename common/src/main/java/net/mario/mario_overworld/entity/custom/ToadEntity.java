@@ -282,6 +282,7 @@ public class ToadEntity extends DataDrivenMarioEntity implements Merchant {
         this.entityData.set(DATA_TRADER, trader);
         if (trader && this.merchantOffers == null) {
             this.merchantOffers = buildDefaultOffers();
+            this.lastRestockDay = level().getDayTime() / 24000L;
         }
     }
 
@@ -371,8 +372,9 @@ public class ToadEntity extends DataDrivenMarioEntity implements Merchant {
                     if (this.isStressed()) {
                         return PlayState.STOP;
                     }
-                    return PlayState.STOP;
+                    return state.getController().isPlayingTriggeredAnimation() ? PlayState.CONTINUE : PlayState.STOP;
                 })
+                .receiveTriggeredAnimations()
                 .triggerableAnim("hi", TOAD_HI_ANIM));
     }
 
@@ -437,18 +439,23 @@ public class ToadEntity extends DataDrivenMarioEntity implements Merchant {
         // Réapprovisionnement quotidien des offres du Toad Marchand
         if (this.isTrader() && this.merchantOffers != null && this.tickCount % 100 == 0) {
             long currentDay = this.level().getDayTime() / 24000L;
-            if (this.lastRestockDay != currentDay) {
+            if (currentDay < this.lastRestockDay) {
+                this.lastRestockDay = currentDay;
+            } else if (this.lastRestockDay < currentDay) {
                 this.lastRestockDay = currentDay;
                 for (MerchantOffer offer : this.merchantOffers) {
                     offer.resetUses();
                 }
+                if (tradingPlayer instanceof net.minecraft.server.level.ServerPlayer buyer) {
+                    net.mario.mario_overworld.shop.ToadShopManager.refresh(buyer, this);
+                }
             }
         }
 
-        // Quirk "blink" aléatoire superposée à toute animation
+        // Quirk "blink" aléatoire superposée (suspendue en panique/hi pour éviter le pop d'échelle des yeux)
         if (this.blinkCooldownTicks > 0) {
             this.blinkCooldownTicks--;
-        } else {
+        } else if (!this.isStressed() && this.getHappyTicks() <= 0) {
             this.triggerAnim(TOAD_BLINK_CONTROLLER, "blink");
             this.blinkCooldownTicks = 60 + this.random.nextInt(90);
         }
@@ -580,7 +587,9 @@ public class ToadEntity extends DataDrivenMarioEntity implements Merchant {
 
         double distSq = this.distanceToSqr(partner);
         if (distSq > 5.3D) { // Se rapprochent jusqu'à ~2.3 blocs avant de discuter face à face
-            this.getNavigation().moveTo(partner, this.getNavigationSpeedModifier(this.getTargetWalkSpeed()));
+            if (this.getNavigation().isDone() || ((this.tickCount + this.getId()) % 6 == 0)) {
+                this.getNavigation().moveTo(partner, this.getNavigationSpeedModifier(this.getTargetWalkSpeed()));
+            }
             return;
         }
 
@@ -658,13 +667,23 @@ public class ToadEntity extends DataDrivenMarioEntity implements Merchant {
         }
     }
 
+    private List<LivingEntity> cachedThreats = java.util.Collections.emptyList();
+    private int nextThreatScanTick = 0;
+
     private void tickThreatAndFlee() {
-        // Répartir les recherches des Toads calmes, sans retarder la panique ni les secours.
+        // Répartir les recherches des Toads (4 ticks au calme, 3 ticks en panique/secours).
         if (!isStressed() && hurtPanicTicks == 0 && recentlyStressedTicks == 0
                 && tickCount > 1 && (tickCount + getId()) % 4 != 0) {
             return;
         }
-        List<LivingEntity> threats = this.collectNearbyThreats();
+        List<LivingEntity> threats;
+        if (tickCount >= nextThreatScanTick || (hurtPanicTicks > 0 && cachedThreats.isEmpty())) {
+            threats = this.collectNearbyThreats();
+            this.cachedThreats = threats;
+            this.nextThreatScanTick = tickCount + (isStressed() ? 3 : 4);
+        } else {
+            threats = this.cachedThreats;
+        }
         LivingEntity nearestThreat = threats.isEmpty() ? null : threats.get(0);
         if (nearestThreat == null && this.hurtPanicTicks > 0) {
             this.endConversation();
@@ -849,7 +868,10 @@ public class ToadEntity extends DataDrivenMarioEntity implements Merchant {
 
     private boolean tryMultiAngleEscape(Vec3 escapeDir, double runMod, @Nullable LivingEntity fallbackThreat) {
         double[] anglesDeg = {0.0D, 35.0D, -35.0D, 70.0D, -70.0D, 110.0D, -110.0D};
-        for (double deg : anglesDeg) {
+        int start = Math.floorMod(this.tickCount + this.getId(), anglesDeg.length);
+        int maxChecks = 3;
+        for (int i = 0; i < maxChecks; i++) {
+            double deg = anglesDeg[(start + i) % anglesDeg.length];
             double rad = Math.toRadians(deg);
             double cos = Math.cos(rad);
             double sin = Math.sin(rad);
@@ -952,6 +974,10 @@ public class ToadEntity extends DataDrivenMarioEntity implements Merchant {
 
         if (this.isTrader()) {
             if (!this.level().isClientSide() && player instanceof net.minecraft.server.level.ServerPlayer serverPlayer) {
+                if (player.isShiftKeyDown()) {
+                    net.mario.mario_overworld.adventure.Journal.talk(serverPlayer,this);
+                    return InteractionResult.CONSUME;
+                }
                 if (tradingPlayer != null && tradingPlayer != player && canTradeWith(tradingPlayer)) {
                     player.displayClientMessage(Component.translatable("message.mario_overworld.toad_shop.busy"), true);
                     return InteractionResult.CONSUME;
@@ -1082,6 +1108,7 @@ public class ToadEntity extends DataDrivenMarioEntity implements Merchant {
     public MerchantOffers getOffers() {
         if (this.merchantOffers == null) {
             this.merchantOffers = buildDefaultOffers();
+            this.lastRestockDay = level().getDayTime() / 24000L;
         } else {
             this.appendDynamicShopOffers(this.merchantOffers);
         }
@@ -1168,6 +1195,7 @@ public class ToadEntity extends DataDrivenMarioEntity implements Merchant {
             compound.putInt("ToadHomeZ", this.homePos.getZ());
         }
         if (this.merchantOffers != null && !this.merchantOffers.isEmpty()) {
+            compound.putLong("ToadRestockDay", lastRestockDay);
             compound.put("ToadOffers", this.merchantOffers.createTag());
         }
     }
@@ -1190,6 +1218,7 @@ public class ToadEntity extends DataDrivenMarioEntity implements Merchant {
         }
         if (compound.contains("ToadOffers")) {
             this.merchantOffers = new MerchantOffers(compound.getCompound("ToadOffers"));
+            lastRestockDay = compound.contains("ToadRestockDay") ? compound.getLong("ToadRestockDay") : level().getDayTime() / 24000L;
         }
     }
 }

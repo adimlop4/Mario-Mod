@@ -45,6 +45,10 @@ public final class WalkPhoneManager {
         if (!head.isEmpty() && head.getItem() instanceof WalkPhoneItem) {
             return head;
         }
+        ItemStack offhand = player.getOffhandItem();
+        if (!offhand.isEmpty() && offhand.getItem() instanceof WalkPhoneItem) {
+            return offhand;
+        }
         for (ItemStack invStack : player.getInventory().items) {
             if (!invStack.isEmpty() && invStack.getItem() instanceof WalkPhoneItem) {
                 return invStack;

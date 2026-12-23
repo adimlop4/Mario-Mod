@@ -77,15 +77,36 @@ public class GoombaEntity extends HostileMarioEntity {
     // Côté Goomba coincé : base de la tour-ascenseur qu'il a appelée (gardée stable entre deux appels)
     private int rescueCalledBaseId = -1;
     private int siegeStuckTicks = 0;
-    private int siegeAttemptPhase = 0; // 0 = approche initiale, 1 = recherche d'une autre approche, 2 = abandon (non atteignable)
-    private BlockPos failedStagingPos = null;
+    int siegeAttemptPhase = 0; // 0 = approche initiale, 1 = recherche d'une autre approche, 2 = abandon (non atteignable)
+    BlockPos failedStagingPos = null;
     private int nextPowerUpBlockScan;
     private int cachedStrandedTick = -1;
+    private BlockPos cachedStrandedPos = null;
     private boolean cachedStrandedResult = false;
     private int cachedStagingTick = -1;
     private int cachedStagingTargetId = -1;
     @Nullable
     private BlockPos cachedStagingPos = null;
+    private int cachedCeilingTick = Integer.MIN_VALUE;
+    private double cachedCeilingOffset = -1.0D;
+    private boolean cachedCeilingResult = false;
+    private int cachedDangerTick = Integer.MIN_VALUE;
+    private BlockPos cachedDangerPos = null;
+    private boolean cachedDangerResult = false;
+    private int cachedUnreachTick = Integer.MIN_VALUE;
+    private int cachedUnreachTargetId = -1;
+    private BlockPos cachedUnreachTargetPos = null;
+    private boolean cachedUnreachResult = false;
+    private int cachedOverpowerTick = Integer.MIN_VALUE;
+    private int cachedOverpowerPlayerId = -1;
+    private boolean cachedOverpowerResult = false;
+    private int lastTravelSafeCheckTick = Integer.MIN_VALUE;
+    private static final int[] DESCENT_DY = new int[]{-3, -2, -1, 0, 1};
+
+    @Override
+    public boolean isGoomba() {
+        return true;
+    }
     private int goombaTackleCooldown = 0;
     private int bonkCooldown = 0;
     private int goomnutEatTicks = 0;
@@ -99,6 +120,144 @@ public class GoombaEntity extends HostileMarioEntity {
     private BlockPos unreachableTargetPos = null;
     private int powerUpSeekCooldown = 0;
     private int powerUpBlockWaitTicks = 0;
+
+    final GoombaBrain brain = new GoombaBrain(getId());
+    private boolean defeatRecorded;
+
+    void recordDefeat(net.minecraft.server.level.ServerPlayer player, boolean stomp) {
+        if (defeatRecorded) return;
+        if (stomp) GoombaPackAI.collapse(this);
+        defeatRecorded = true;
+        net.mario.mario_overworld.adventure.Journal.defeat(player,this,stomp,getTowerSize());
+    }
+
+    private boolean descendingForRescue = false;
+    private int descentStallTicks = 0;
+    private double descentLastY = Double.NaN;
+    private @Nullable java.util.UUID assaultBaseUuid = null;
+    private @Nullable java.util.UUID descendingTowerBaseUuid = null;
+    private final Set<java.util.UUID> deployedGoombaUuids = new HashSet<>();
+    private int savedReturnDeadlineRemaining = -1;
+
+    @Override
+    public void addAdditionalSaveData(net.minecraft.nbt.CompoundTag compound) {
+        super.addAdditionalSaveData(compound);
+        if (this.assaultBaseId != -1 && this.level().getEntity(this.assaultBaseId) instanceof GoombaEntity base) {
+            compound.putUUID("AssaultBaseUuid", base.getUUID());
+            compound.putInt("ReturnDeadlineRemaining", Math.max(0, this.returnDeadline - this.tickCount));
+        } else if (this.assaultBaseUuid != null) {
+            compound.putUUID("AssaultBaseUuid", this.assaultBaseUuid);
+            if (this.savedReturnDeadlineRemaining >= 0) {
+                compound.putInt("ReturnDeadlineRemaining", this.savedReturnDeadlineRemaining);
+            }
+        }
+        if (this.descendingTowerBaseId != -1 && this.level().getEntity(this.descendingTowerBaseId) instanceof GoombaEntity dBase) {
+            compound.putUUID("DescendingTowerBaseUuid", dBase.getUUID());
+        } else if (this.descendingTowerBaseUuid != null) {
+            compound.putUUID("DescendingTowerBaseUuid", this.descendingTowerBaseUuid);
+        }
+        if (!this.deployedGoombas.isEmpty()) {
+            net.minecraft.nbt.ListTag list = new net.minecraft.nbt.ListTag();
+            for (int id : this.deployedGoombas) {
+                if (this.level().getEntity(id) instanceof GoombaEntity ally) {
+                    list.add(net.minecraft.nbt.NbtUtils.createUUID(ally.getUUID()));
+                }
+            }
+            if (!list.isEmpty()) {
+                compound.put("DeployedGoombaUuids", list);
+            }
+        }
+        compound.putBoolean("ReturningToTower", this.returningToTower);
+        compound.putBoolean("DescendingForRescue", this.descendingForRescue);
+        compound.putBoolean("TowerDismountFallImmune", this.towerDismountFallImmune);
+    }
+
+    @Override
+    public void readAdditionalSaveData(net.minecraft.nbt.CompoundTag compound) {
+        super.readAdditionalSaveData(compound);
+        if (compound.hasUUID("AssaultBaseUuid")) {
+            this.assaultBaseUuid = compound.getUUID("AssaultBaseUuid");
+            this.savedReturnDeadlineRemaining = compound.contains("ReturnDeadlineRemaining")
+                    ? Math.max(0, compound.getInt("ReturnDeadlineRemaining")) : 200;
+        }
+        if (compound.hasUUID("DescendingTowerBaseUuid")) {
+            this.descendingTowerBaseUuid = compound.getUUID("DescendingTowerBaseUuid");
+        }
+        if (compound.contains("DeployedGoombaUuids", net.minecraft.nbt.Tag.TAG_LIST)) {
+            this.deployedGoombaUuids.clear();
+            net.minecraft.nbt.ListTag list = compound.getList("DeployedGoombaUuids", net.minecraft.nbt.Tag.TAG_INT_ARRAY);
+            for (net.minecraft.nbt.Tag t : list) {
+                this.deployedGoombaUuids.add(net.minecraft.nbt.NbtUtils.loadUUID(t));
+            }
+        }
+        this.returningToTower = compound.getBoolean("ReturningToTower");
+        this.descendingForRescue = compound.getBoolean("DescendingForRescue");
+        this.towerDismountFallImmune = compound.getBoolean("TowerDismountFallImmune");
+    }
+
+    private void resolvePendingTowerLinks() {
+        if (!(this.level() instanceof ServerLevel sl)) return;
+        if (this.assaultBaseUuid != null && this.assaultBaseId == -1) {
+            Entity e = sl.getEntity(this.assaultBaseUuid);
+            if (e instanceof GoombaEntity base) {
+                this.assaultBaseId = base.getId();
+                this.returnDeadline = this.tickCount + Math.max(20, this.savedReturnDeadlineRemaining);
+                this.assaultBaseUuid = null;
+            }
+        }
+        if (this.descendingTowerBaseUuid != null && this.descendingTowerBaseId == -1) {
+            Entity e = sl.getEntity(this.descendingTowerBaseUuid);
+            if (e instanceof GoombaEntity base) {
+                this.descendingTowerBaseId = base.getId();
+                this.descendingTowerBaseUuid = null;
+            }
+        }
+        if (!this.deployedGoombaUuids.isEmpty()) {
+            this.deployedGoombaUuids.removeIf(uuid -> {
+                Entity e = sl.getEntity(uuid);
+                if (e instanceof GoombaEntity ally) {
+                    this.deployedGoombas.add(ally.getId());
+                    return true;
+                }
+                return false;
+            });
+        }
+    }
+
+    private void releaseDeployedAllies() {
+        for (int id : List.copyOf(this.deployedGoombas)) {
+            if (this.level().getEntity(id) instanceof GoombaEntity ally) {
+                if (ally.assaultBaseId == this.getId()) {
+                    ally.assaultBaseId = -1;
+                    ally.returningToTower = false;
+                    ally.ledgeAssaultTicks = 0;
+                    ally.assaultBaseUuid = null;
+                }
+            }
+        }
+        this.deployedGoombas.clear();
+        this.deployedGoombaUuids.clear();
+    }
+
+    @Override
+    public void die(DamageSource source) {
+        if (!level().isClientSide()) {
+            releaseDeployedAllies();
+        }
+        if (!level().isClientSide() && !defeatRecorded) GoombaPackAI.collapse(this);
+        if (source.getEntity() instanceof net.minecraft.server.level.ServerPlayer player) {
+            recordDefeat(player, false);
+        } else if (source.getEntity() instanceof PiranhaPlantEntity plant
+                && plant.isTamed()
+                && plant.getOwnerUUID() != null
+                && level() instanceof ServerLevel serverLevel) {
+            net.minecraft.server.level.ServerPlayer owner = serverLevel.getServer().getPlayerList().getPlayer(plant.getOwnerUUID());
+            if (owner != null && owner.serverLevel() == serverLevel) {
+                recordDefeat(owner, false);
+            }
+        }
+        super.die(source);
+    }
 
     public GoombaEntity(EntityType<? extends PathfinderMob> entityType, Level level, MobDefinition definition) {
         super(entityType, level, definition);
@@ -216,9 +375,10 @@ public class GoombaEntity extends HostileMarioEntity {
 
     @Override
     protected boolean canRoam() {
-        return !isStrandedAtDangerousHeight() && !isRescueTowerInService()
-                && rescueDutyStrandedId == -1 && towerTopSettlingTicks <= 0
-                && !isTargetedForStacking() && stackingTargetId == -1 && stackJumpTicks <= 0;
+        return rescueDutyStrandedId == -1 && towerTopSettlingTicks <= 0
+                && stackingTargetId == -1 && stackJumpTicks <= 0
+                && !isStrandedAtDangerousHeight() && !isRescueTowerInService()
+                && !isTargetedForStacking();
     }
 
     @Override
@@ -356,9 +516,37 @@ public class GoombaEntity extends HostileMarioEntity {
     @Override
     protected boolean isUnreachable(LivingEntity target) {
         if (unreachableTargetId != target.getId()) return false;
-        if (!canGoombaOrTowerReachTarget(target)) return true;
-        clearUnreachableTargetStatus();
-        return false;
+        double heightDiff = target.getY() - this.getY();
+        if (heightDiff < 1.85D) {
+            clearUnreachableTargetStatus();
+            return false;
+        }
+        BlockPos tPos = target.blockPosition();
+        if (this.unreachableTargetPos != null) {
+            double dx = target.getX() - (this.unreachableTargetPos.getX() + 0.5D);
+            double dy = target.getY() - this.unreachableTargetPos.getY();
+            double dz = target.getZ() - (this.unreachableTargetPos.getZ() + 0.5D);
+            if ((dx * dx + dz * dz) > 9.0D || Math.abs(dy) >= 1.5D) {
+                clearUnreachableTargetStatus();
+                return false;
+            }
+        }
+        if (this.cachedUnreachTargetId == target.getId()
+                && tPos.equals(this.cachedUnreachTargetPos)
+                && (this.tickCount - this.cachedUnreachTick) < 20) {
+            return this.cachedUnreachResult;
+        }
+        this.cachedUnreachTick = this.tickCount;
+        this.cachedUnreachTargetId = target.getId();
+        this.cachedUnreachTargetPos = tPos.immutable();
+        boolean canReach = canGoombaOrTowerReachTarget(target);
+        if (canReach) {
+            clearUnreachableTargetStatus();
+            this.cachedUnreachResult = false;
+            return false;
+        }
+        this.cachedUnreachResult = true;
+        return true;
     }
 
     /**
@@ -369,17 +557,24 @@ public class GoombaEntity extends HostileMarioEntity {
         if (this.level() == null) {
             return true;
         }
-        int startY = Mth.floor(myY - 0.05D);
+        int bx = Mth.floor(px);
+        int bz = Mth.floor(pz);
+        int startY = Mth.floor(myY + 0.05D);
         int minSafeY = Mth.floor(myY - maxDrop - 0.25D);
+        BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+        // Vérifier aussi les dangers sur une marche de +1 bloc (pos.above(2))
+        if (GoombaTerrain.isAvoidedForGoomba(this.level().getBlockState(pos.set(bx, startY + 1, bz)))) {
+            return false;
+        }
         for (int y = startY; y >= minSafeY; y--) {
-            BlockPos pos = BlockPos.containing(px, y, pz);
+            pos.set(bx, y, bz);
             BlockState state = this.level().getBlockState(pos);
-            BlockState aboveState = this.level().getBlockState(pos.above());
-            if (isHazardousBlockOrFluid(state) || isHazardousBlockOrFluid(aboveState)) {
+            if (GoombaTerrain.isAvoidedForGoomba(state)) {
                 return false;
             }
-            if (!state.getCollisionShape(this.level(), pos).isEmpty()) {
-                return true;
+            if (Double.isFinite(GoombaTerrain.supportTopY(this.level(), pos))) {
+                BlockState above = this.level().getBlockState(pos.set(bx, y + 1, bz));
+                return !GoombaTerrain.isAvoidedForGoomba(above);
             }
         }
         return false;
@@ -413,7 +608,7 @@ public class GoombaEntity extends HostileMarioEntity {
             for (Direction dir : Direction.Plane.HORIZONTAL) {
                 BlockPos nextHoriz = current.relative(dir);
 
-                for (int dy : new int[]{-3, -2, -1, 0, 1}) {
+                for (int dy : DESCENT_DY) {
                     BlockPos candidate = nextHoriz.above(dy);
                     if (visited.contains(candidate)) {
                         continue;
@@ -552,8 +747,9 @@ public class GoombaEntity extends HostileMarioEntity {
                 upperGoomba.packSpawnChecked = true;
                 upperGoomba.initRandomScaleAndTimersIfNeeded();
                 upperGoomba.moveTo(spawnX, spawnY, spawnZ, this.getYRot(), 0.0F);
-                level.addFreshEntity(upperGoomba);
-                upperGoomba.startRiding(currentTop, true);
+                // Le spawn naturel ajoute la racine et ses passagers ensemble après finalizeSpawn.
+                // Un ajout séparé enregistrerait deux fois le même UUID.
+                if (!upperGoomba.startRiding(currentTop, true)) break;
                 upperGoomba.towerGlanceTicks = 12;
                 upperGoomba.towerGlanceTargetId = currentTop.getId();
                 currentTop.towerGlanceTicks = 12;
@@ -572,6 +768,11 @@ public class GoombaEntity extends HostileMarioEntity {
     public boolean hasTowerCeilingClearance(double upwardOffset) {
         GoombaEntity top = this.getTowerTopGoomba();
         double requiredClearance = Math.max(1.50D, upwardOffset);
+        if (this.cachedCeilingTick == this.tickCount && Math.abs(this.cachedCeilingOffset - requiredClearance) < 0.05D) {
+            return this.cachedCeilingResult;
+        }
+        this.cachedCeilingTick = this.tickCount;
+        this.cachedCeilingOffset = requiredClearance;
 
         // 1. Vérification par AABB sur l'empreinte horizontale au-dessus de la tête du sommet.
         // Marge de 0.08D sur les bords pour éviter les faux positifs dus aux parois verticales ou rebords adjacents.
@@ -591,6 +792,7 @@ public class GoombaEntity extends HostileMarioEntity {
                 maxZ
         );
         if (!this.level().noCollision(null, ceilingCheck)) {
+            this.cachedCeilingResult = false;
             return false;
         }
 
@@ -602,18 +804,21 @@ public class GoombaEntity extends HostileMarioEntity {
         int minBlockZ = (int) Math.floor(minZ + 0.02D);
         int maxBlockZ = (int) Math.floor(maxZ - 0.02D);
 
+        BlockPos.MutableBlockPos checkPos = new BlockPos.MutableBlockPos();
         for (int bx = minBlockX; bx <= maxBlockX; bx++) {
             for (int bz = minBlockZ; bz <= maxBlockZ; bz++) {
                 for (int y = startY; y <= endY; y++) {
-                    BlockPos checkPos = new BlockPos(bx, y, bz);
+                    checkPos.set(bx, y, bz);
                     BlockState state = this.level().getBlockState(checkPos);
                     if (!state.getCollisionShape(this.level(), checkPos).isEmpty()) {
+                        this.cachedCeilingResult = false;
                         return false; // Bloc solide ou partiel détecté au-dessus : interdiction de s'empiler !
                     }
                 }
             }
         }
 
+        this.cachedCeilingResult = true;
         return true;
     }
 
@@ -684,17 +889,20 @@ public class GoombaEntity extends HostileMarioEntity {
             return;
         }
 
+        this.resolvePendingTowerLinks();
         this.updateObservedPlayer();
 
-        // Si ce Goomba est en cours de descente le long de la colonne d'une tour alliée pour regagner le sol :
+        // Corrige uniquement la dérive mineure en phase descendante finale (ne clobber jamais vh0 en montée/saut long !)
         if (assaultLanding != null) {
-            if (dismountHopTicks > 0 && !onGround() && getY() >= assaultLanding.y - 0.5D) {
-                // Corriger la dérive au contact de la cible sans modifier la gravité ni traverser les blocs.
+            if (dismountHopTicks > 0 && !onGround()) {
                 Vec3 velocity = getDeltaMovement();
                 Vec3 remaining = assaultLanding.subtract(position()).multiply(1, 0, 1);
-                double speed = Math.min(0.42D, remaining.length() * 0.42D);
-                Vec3 steering = remaining.normalize().scale(speed);
-                setDeltaMovement(steering.x, velocity.y, steering.z);
+                double remainingLen = remaining.length();
+                if (velocity.y < 0.0D && remainingLen > 0.05D && remainingLen < 0.75D && getY() >= assaultLanding.y - 0.35D) {
+                    double speed = Math.min(velocity.horizontalDistance(), remainingLen * 0.45D);
+                    Vec3 steering = remaining.normalize().scale(speed);
+                    setDeltaMovement(steering.x, velocity.y, steering.z);
+                }
                 return;
             }
             assaultLanding = null;
@@ -709,6 +917,9 @@ public class GoombaEntity extends HostileMarioEntity {
 
         // Si ce Goomba est en plein saut balistique vers le sommet d'une tour alliée :
         if (this.stackJumpTicks > 0) {
+            if (this.stackingTargetId != -1 && this.level() instanceof ServerLevel sl) {
+                GoombaTickCache.registerActiveJumper(sl, this.stackingTargetId, this);
+            }
             this.towerDismountFallImmune = true;
             if (this.onGround() && this.getDeltaMovement().y <= 0.05D) {
                 // Il a touché le sol en retombant au lieu de la tête de son allié : il a raté sa cible !
@@ -753,21 +964,23 @@ public class GoombaEntity extends HostileMarioEntity {
                             || (this.yo <= topHeadY + 0.40D && this.getY() >= topHeadY - 0.60D);
                     boolean nearHead = (vertDiff >= -0.90D && vertDiff <= 1.25D);
 
-                    if (horizDistSq <= (returningToTower ? 0.16D : 2.25D) && (crossedHead || nearHead)
-                            && getDeltaMovement().y <= (returningToTower ? 0.0D : 0.65D)) {
-                        // Double vérification plafond : uniquement pour les renforts venant du sol, PAS pour un Goomba descendant d'une plateforme !
+                    if (horizDistSq <= (returningToTower ? 0.49D : 2.25D) && (crossedHead || nearHead)
+                            && getDeltaMovement().y <= (returningToTower ? 0.15D : 0.65D)) {
+                        // Double vérification plafond : uniquement pour les renforts venant du sol, PAS pour un Goomba descendant !
                         if (returningToTower && allyBase.getId() == assaultBaseId) {
-                            setPos(topGoomba.getX(), topHeadY, topGoomba.getZ());
+                            GoombaRescueAI.DescentLane lane = GoombaRescueAI.findDescentLane(this, allyBase, 0.0D);
+                            setPos(lane.pos().x, topHeadY, lane.pos().z);
                             beginTowerDescent(allyBase);
                             return;
                         }
-                        boolean isDescendingPerched = (this.rescueCalledBaseId != -1 || allyBase.rescueDutyStrandedId == this.getId() || this.isOnElevatedPlatform() || this.isStrandedAtDangerousHeight());
+                        boolean isDescendingPerched = this.descendingForRescue || this.rescueCalledBaseId != -1 || allyBase.rescueDutyStrandedId == this.getId();
                         if (!isDescendingPerched && !allyBase.hasTowerCeilingClearance(this.getBbHeight() + 0.75D)) {
                             this.stackJumpTicks = 0;
                             this.stackingTargetId = -1;
                             this.stackAttemptCooldown = 60;
                             return;
                         }
+                        this.descendingForRescue = false;
                         this.stackJumpTicks = 0;
                         this.stackingTargetId = -1;
                         this.rescueCalledBaseId = -1;
@@ -944,17 +1157,31 @@ public class GoombaEntity extends HostileMarioEntity {
                 }
                 if (!this.isPassenger()) {
                     if (this.isInWater()) {
-                        if (this.horizontalCollision || this.random.nextFloat() < 0.25F) {
-                            this.setDeltaMovement(this.getDeltaMovement().x, Math.max(this.getDeltaMovement().y, 0.28D), this.getDeltaMovement().z);
-                        }
-                        BlockPos dryPos = this.findNearestDryLandPos(6);
+                        BlockPos dryPos = this.findNearestDryLandPos(12);
+                        Vec3 vel = this.getDeltaMovement();
+                        double boostY = this.horizontalCollision ? 0.42D : (this.random.nextFloat() < 0.30F ? 0.30D : vel.y);
                         if (dryPos != null) {
-                            this.getNavigation().moveTo(dryPos.getX() + 0.5D, dryPos.getY(), dryPos.getZ() + 0.5D,
+                            double dx = dryPos.getX() + 0.5D - this.getX();
+                            double dz = dryPos.getZ() + 0.5D - this.getZ();
+                            double hLen = Math.sqrt(dx * dx + dz * dz);
+                            if (hLen > 0.05D) {
+                                double swimSpeed = 0.22D;
+                                this.setDeltaMovement((dx / hLen) * swimSpeed, Math.max(vel.y, boostY), (dz / hLen) * swimSpeed);
+                                float yaw = (float) (Math.atan2(dz, dx) * (180.0D / Math.PI)) - 90.0F;
+                                this.setYRot(yaw);
+                                this.yBodyRot = yaw;
+                                this.yHeadRot = yaw;
+                                this.hasImpulse = true;
+                            }
+                            this.getMoveControl().setWantedPosition(dryPos.getX() + 0.5D, dryPos.getY(), dryPos.getZ() + 0.5D,
                                     this.getNavigationSpeedModifier(this.getTargetRunSpeed()));
-                        } else if (this.getNavigation().isDone() || this.tickCount % 10 == 0) {
-                            double angle = this.random.nextDouble() * Math.PI * 2.0D;
-                            this.getNavigation().moveTo(this.getX() + Math.cos(angle) * 6.0D, this.getY() + 1.0D,
-                                    this.getZ() + Math.sin(angle) * 6.0D, this.getNavigationSpeedModifier(this.getTargetRunSpeed()));
+                        } else {
+                            this.setDeltaMovement(vel.x, Math.max(vel.y, boostY), vel.z);
+                            if (this.getNavigation().isDone() || this.tickCount % 10 == 0) {
+                                double angle = this.random.nextDouble() * Math.PI * 2.0D;
+                                this.getMoveControl().setWantedPosition(this.getX() + Math.cos(angle) * 6.0D, this.getY() + 1.0D,
+                                        this.getZ() + Math.sin(angle) * 6.0D, this.getNavigationSpeedModifier(this.getTargetRunSpeed()));
+                            }
                         }
                     } else if (this.getNavigation().isDone() || this.tickCount % 12 == 0) {
                         double angle = this.random.nextDouble() * Math.PI * 2.0D;
@@ -1015,13 +1242,11 @@ public class GoombaEntity extends HostileMarioEntity {
         // Si c'est un Goomba solo (!isVehicle()), il effectue sa propre détection sensorielle.
         // Si c'est la base d'une tour (isVehicle()), elle se contente d'exécuter la motricité (marcher, sauter)
         // et prend 100% de ses ordres de ciblage et d'alerte du Goomba tout en haut (la tourelle commandante) !
-        if (!this.isVehicle()) {
-            this.tickGoombaDetection();
-        }
+        boolean pursuitConfirmed = !this.isVehicle() && this.tickGoombaDetection();
 
         LivingEntity target = this.getTarget();
-        boolean validTarget = this.isValidAttackTarget(target)
-                && this.isWithinGoombaPursuitRange(target);
+        boolean validTarget = pursuitConfirmed || (this.isValidAttackTarget(target)
+                && this.isWithinGoombaPursuitRange(target));
 
         if (validTarget && target != null) {
             this.towerEngagedInCombat = true;
@@ -1038,7 +1263,9 @@ public class GoombaEntity extends HostileMarioEntity {
             }
 
             // Si ce Goomba a la cible en visuel direct, il transmet régulièrement des coordonnées fraîches à toute la meute
-            if (this.hasLineOfSight(target) && this.tickCount % 10 == (Math.abs(this.getId()) % 10)) {
+            if (this.packBroadcastCooldown <= 0
+                    && this.tickCount % 10 == (Math.abs(this.getId()) % 10)
+                    && this.hasLineOfSight(target)) {
                 this.broadcastTargetIntelToPack(target);
             }
 
@@ -1056,8 +1283,6 @@ public class GoombaEntity extends HostileMarioEntity {
 
             double heightDiff = target.getY() - this.getY();
             boolean targetElevated = heightDiff >= 1.85D;
-            float currentTowerHeight = this.getTowerTotalHeight();
-            boolean towerTooShort = currentTowerHeight < heightDiff - 0.25D;
 
             // Si la cible est en contrebas (>= 3.25 blocs plus bas) ET que le Goomba est véritablement isolé sans chemin autour/en bas :
             // il s'arrête au bord du précipice, tente de sauter sur une tour en bas ou appelle des secours.
@@ -1098,7 +1323,7 @@ public class GoombaEntity extends HostileMarioEntity {
 
             // Si la cible est perchée en hauteur (au moins 2 blocs) et que la tour (ou le Goomba solo) est trop basse pour l'atteindre :
             // La base sonne le ralliement des renforts dans toute la zone (jusqu'à 32 blocs) pour agrandir la tour !
-            if (targetElevated && towerTooShort && this.ledgeAssaultTicks <= 0) {
+            if (targetElevated && this.ledgeAssaultTicks <= 0 && this.getTowerTotalHeight() < heightDiff - 0.25D) {
                 this.tickGoombaReinforcementRally(target);
             }
 
@@ -1106,17 +1331,26 @@ public class GoombaEntity extends HostileMarioEntity {
             // Si la cible esquive ou si le Goomba percute un mur -> FACEPLANT
             if (!this.isVehicle() && !this.isPassenger() && this.onGround()
                     && this.goombaTackleCooldown <= 0 && this.goombaTacklingTicks <= 0
-                    && Math.abs(heightDiff) < 1.2D && this.hasLineOfSight(target)) {
+                    && Math.abs(heightDiff) < 1.2D) {
                 double distSqToTarget = this.distanceToSqr(target);
-                if (distSqToTarget >= 2.56D && distSqToTarget <= 6.76D) {
+                if (distSqToTarget >= 2.56D && distSqToTarget <= 6.76D && this.hasLineOfSight(target)) {
                     Vec3 toTarget = new Vec3(target.getX() - this.getX(), 0.0D, target.getZ() - this.getZ());
                     if (toTarget.lengthSqr() > 0.001D) {
                         Vec3 dir = toTarget.normalize();
-                        if (!this.isDangerousDropAhead(dir.x, dir.z, SAFE_GOOMBA_DROP_HEIGHT)) {
+                        boolean tackleSafe = true;
+                        for (double probeDist : new double[]{0.6D, 1.2D, 1.8D, 2.4D}) {
+                            if (!this.isSafeGroundColumn(this.getX() + dir.x * probeDist, this.getY(),
+                                    this.getZ() + dir.z * probeDist, SAFE_GOOMBA_DROP_HEIGHT)) {
+                                tackleSafe = false;
+                                break;
+                            }
+                        }
+                        if (tackleSafe) {
                             this.setDeltaMovement(dir.x * 0.56D, 0.20D, dir.z * 0.56D);
                             this.hasImpulse = true;
                             this.goombaTacklingTicks = 10;
                             this.goombaTackleCooldown = 160;
+                            this.playActionAnim("attack");
                             float yaw = (float) (Math.atan2(dir.z, dir.x) * (180.0D / Math.PI)) - 90.0F;
                             this.setYRot(yaw);
                             this.yBodyRot = yaw;
@@ -1344,13 +1578,15 @@ public class GoombaEntity extends HostileMarioEntity {
                 return;
             }
 
-            // Détection proactive par les Goombas au sol d'un congénère coincé en hauteur :
-            if (this.getTarget() == null && !this.isInGoombaTower() && this.rescueDutyStrandedId == -1 && this.tickCount % 10 == (Math.abs(this.getId()) % 10)) {
+            // Détection proactive par les Goombas au sol d'un congénère coincé en hauteur (une seule base élue) :
+            if (this.getTarget() == null && !this.isInGoombaTower() && this.rescueDutyStrandedId == -1
+                    && this.tickCount % 10 == (Math.abs(this.getId()) % 10)
+                    && this.level() instanceof ServerLevel sl && GoombaTickCache.hasAnyStranded(sl)) {
                 List<GoombaEntity> strandedAllies = this.level().getEntitiesOfClass(
                         GoombaEntity.class,
                         this.getBoundingBox().inflate(32.0D, 32.0D, 32.0D),
                         e -> e != this && e.isAlive() && !e.isCrushed() && !e.isPassenger()
-                                && "goomba".equalsIgnoreCase(e.getMobId())
+                                && e.isGoomba()
                                 && e.getY() >= this.getY() + SAFE_GOOMBA_DROP_HEIGHT
                                 && e.isStrandedAtDangerousHeight()
                 );
@@ -1358,7 +1594,15 @@ public class GoombaEntity extends HostileMarioEntity {
                     GoombaEntity stranded = strandedAllies.get(0);
                     BlockPos staging = stranded.findRescueStagingPosBelow();
                     if (staging != null) {
-                        this.assignRescueDuty(stranded, this, staging);
+                        GoombaEntity chosenBase = this;
+                        if (stranded.rescueCalledBaseId != -1
+                                && this.level().getEntity(stranded.rescueCalledBaseId) instanceof GoombaEntity existing
+                                && existing.isAlive() && !existing.isCrushed() && !existing.isPassenger()) {
+                            chosenBase = existing;
+                        } else {
+                            stranded.rescueCalledBaseId = this.getId();
+                        }
+                        this.assignRescueDuty(stranded, chosenBase, staging);
                     }
                 }
             }
@@ -1403,7 +1647,9 @@ public class GoombaEntity extends HostileMarioEntity {
             }
 
             // En patrouille calme : si deux Goombas (ou deux tours) au sol se rentrent dedans, ils font demi-tour (comme dans Super Mario Bros.)
-            if (this.patrolTurnCooldown <= 0 && this.getDeltaMovement().horizontalDistanceSqr() > 0.0005D) {
+            if (this.patrolTurnCooldown <= 0
+                    && ((this.tickCount + this.getId()) % 3 == 0)
+                    && this.getDeltaMovement().horizontalDistanceSqr() > 0.0005D) {
                 List<GoombaEntity> bumpedGoombas = this.level().getEntitiesOfClass(
                         GoombaEntity.class,
                         this.getBoundingBox().inflate(0.15D),
@@ -1715,8 +1961,9 @@ public class GoombaEntity extends HostileMarioEntity {
             this.xRotO = 0.0F;
             this.fallDistance = 0.0F;
 
-            // Grâce à sa position surélevée, il vérifie s'il voit la cible par-dessus les blocs/obstacles
-            if (this.hasLineOfSight(focusEntity)) {
+            // Grâce à sa position surélevée, seul le commandant (sommet) ou un relais périodique vérifie la vue en combat
+            boolean isTop = bottom.getTowerTopGoomba() == this;
+            if ((isTop || ((this.tickCount + this.getId()) & 3) == 0) && this.hasLineOfSight(focusEntity)) {
                 double dist = this.distanceTo(focusEntity);
                 if (dist <= 20.0D) {
                     // Envoie les coordonnées et le vecteur vitesse de la cible à l'IA du Goomba d'en bas !
@@ -1734,8 +1981,8 @@ public class GoombaEntity extends HostileMarioEntity {
             return;
         }
 
-        // 2. En patrouille : les Goombas perchés scrutent les alentours depuis leur hauteur et préviennent le Goomba du bas !
-        if (this.tickCount % 4 != (Math.abs(this.getId()) % 4)) {
+        // 2. En patrouille : le sommet est déjà géré par tickGoombaTowerCommander (évite le double scan identique)
+        if (bottom.getTowerTopGoomba() == this || this.tickCount % 4 != (Math.abs(this.getId()) % 4)) {
             return;
         }
 
@@ -1899,49 +2146,11 @@ public class GoombaEntity extends HostileMarioEntity {
 
     @Override
     protected boolean isWithinScanRange(LivingEntity target) {
-        if (target == null || !target.isAlive()) {
-            return false;
-        }
-        boolean hasPackIntel = this.packIntelTicks > 0 && this.packIntelTargetId == target.getId();
-        double maxRange = hasPackIntel ? 64.0D : this.getGoombaDetectionRange();
-        if (this.distanceToSqr(target) > maxRange * maxRange) {
-            return false;
-        }
-        double dy = Math.abs(target.getY() - this.getY());
-        return dy <= (hasPackIntel ? 24.0D : 16.0D);
+        return GoombaPerception.isWithinScanRange(this, target);
     }
 
     private boolean isWithinGoombaPursuitRange(LivingEntity target) {
-        if (!this.isWithinScanRange(target)) {
-            return false;
-        }
-        boolean hasPackIntel = this.packIntelTicks > 0 && this.packIntelTargetId == target.getId();
-
-        // 2. Prise en compte de la vue directe sans obstacle (hasGoombaSight)
-        boolean hasSight = this.hasGoombaSight(target);
-        if (hasSight) {
-            this.unseenCombatTicks = 0;
-            this.lastKnownTargetPos = target.position();
-            return true;
-        }
-
-        if (hasPackIntel) {
-            this.unseenCombatTicks = 0;
-            this.lastKnownTargetPos = this.packIntelTargetPos != null ? this.packIntelTargetPos : target.position();
-            return true;
-        }
-
-        // Si la cible passe derrière un obstacle (mur, bloc opaque) :
-        // Les sons émis par la cible (sprint, pas) influencent la persistance de l'attention
-        double audibleRange = this.getEffectiveAudibleRange(target);
-        boolean hearsSound = this.distanceTo(target) <= audibleRange;
-        if (hearsSound) {
-            this.lastKnownTargetPos = target.position();
-        }
-
-        this.unseenCombatTicks++;
-        int maxUnseenGrace = hearsSound ? 60 : 40;
-        return this.unseenCombatTicks <= maxUnseenGrace;
+        return GoombaPerception.isWithinGoombaPursuitRange(this, target);
     }
 
     /**
@@ -1951,13 +2160,15 @@ public class GoombaEntity extends HostileMarioEntity {
      * - Étape "!" (exclamation.png + exclamation.ogg) : Le joueur est 100 % repéré ! Le Goomba fait son petit bond de surprise,
      *   affiche "!" au-dessus de sa tête avec le SFX exclamation.ogg, alerte ses alliés proches en chaîne et passe à l'attaque ("run").
      */
-    private void tickGoombaDetection() {
+    /** True when the current target has just passed the pursuit checks. */
+    private boolean tickGoombaDetection() {
         // Déjà en pleine poursuite active
         LivingEntity activeTarget = this.getTarget();
         if (this.entityData.get(DATA_IS_CHASING) && activeTarget != null
                 && this.isValidAttackTarget(activeTarget)
                 && this.isWithinGoombaPursuitRange(activeTarget)) {
-            return;
+            // Keep the existing unseen-target grace counter cadence when tracking by ear.
+            return this.unseenCombatTicks == 0;
         }
 
         // Si le Goomba est en train de marcher vers le dernier endroit connu après avoir perdu une poursuite :
@@ -1965,35 +2176,48 @@ public class GoombaEntity extends HostileMarioEntity {
             List<LivingEntity> visibleTargets = this.level().getEntitiesOfClass(
                     LivingEntity.class,
                     this.getBoundingBox().inflate(16.0D, 12.0D, 16.0D),
-                    e -> this.isValidAttackTarget(e) && this.hasLineOfSight(e) && this.hasGoombaSight(e)
+                    e -> this.isValidAttackTarget(e) && this.hasLineOfSight(e)
             );
             if (!visibleTargets.isEmpty()) {
                 LivingEntity spotted = this.nearestEntity(visibleTargets);
                 this.targetInvestigateTicks = 0;
                 this.lastKnownTargetPos = spotted.position();
                 this.triggerExclamationAlert(spotted, true);
-                return;
             }
-            return;
+            return false;
         }
 
         this.tickProgressiveSuspicionAndSight(false, this.getGoombaDetectionRange());
+        return false;
     }
 
     public @Nullable ItemEntity findNearbyPowerUpItem(double radius) {
-        List<ItemEntity> items = this.level().getEntitiesOfClass(
-                ItemEntity.class,
-                this.getBoundingBox().inflate(radius, 6.0D, radius),
-                e -> e.isAlive() && this.isBeneficialPowerUpItem(e.getItem())
-        );
-        if (items.isEmpty()) {
-            return null;
+        net.minecraft.world.phys.AABB box = this.getBoundingBox().inflate(radius, 6.0D, radius);
+        List<ItemEntity> pool = this.level() instanceof ServerLevel sl
+                ? GoombaTickCache.getItems(sl, box)
+                : this.level().getEntitiesOfClass(ItemEntity.class, box, Entity::isAlive);
+        ItemEntity best = null;
+        double bestDistSq = Double.MAX_VALUE;
+        for (ItemEntity item : pool) {
+            if (item.isAlive() && this.isBeneficialPowerUpItem(item.getItem())) {
+                double dSq = this.distanceToSqr(item);
+                if (dSq < bestDistSq) {
+                    bestDistSq = dSq;
+                    best = item;
+                }
+            }
         }
-        return this.nearestEntity(items);
+        return best;
     }
 
     public @Nullable BlockPos findNearbyPowerUpBlock(double radius) {
         BlockPos origin = this.blockPosition();
+        if (this.level() instanceof ServerLevel sl) {
+            BlockPos[] cached = new BlockPos[1];
+            if (GoombaTickCache.hasCachedPowerUpBlock(sl, origin, sl.getGameTime(), cached)) {
+                return cached[0];
+            }
+        }
         int r = (int) Math.ceil(radius);
         BlockPos bestPos = null;
         double closestDistSq = Double.MAX_VALUE;
@@ -2027,6 +2251,9 @@ public class GoombaEntity extends HostileMarioEntity {
                     }
                 }
             }
+        }
+        if (this.level() instanceof ServerLevel sl) {
+            GoombaTickCache.putCachedPowerUpBlock(sl, origin, bestPos, sl.getGameTime());
         }
         return bestPos;
     }
@@ -2091,12 +2318,18 @@ public class GoombaEntity extends HostileMarioEntity {
         if (MarioPowerUpManager.hasActivePowerUp(player)) {
             return true;
         }
+        if (this.cachedOverpowerPlayerId == player.getId() && (this.tickCount - this.cachedOverpowerTick) < 10) {
+            return this.cachedOverpowerResult;
+        }
         List<GoombaEntity> localGoombas = this.level().getEntitiesOfClass(
                 GoombaEntity.class,
                 this.getBoundingBox().inflate(20.0D, 10.0D, 20.0D),
-                e -> e.isAlive() && !e.isCrushed() && "goomba".equalsIgnoreCase(e.getMobId())
+                e -> e.isAlive() && !e.isCrushed() && e.isGoomba()
         );
-        return localGoombas.size() <= 2;
+        this.cachedOverpowerPlayerId = player.getId();
+        this.cachedOverpowerTick = this.tickCount;
+        this.cachedOverpowerResult = localGoombas.size() <= 2;
+        return this.cachedOverpowerResult;
     }
 
     /**
@@ -2346,8 +2579,9 @@ public class GoombaEntity extends HostileMarioEntity {
             return;
         }
 
-        // RÈGLE D'OR : Une tour ne doit pas se désassembler tant qu'elle n'a pas vérifié le danger dans un axe de 360° !
-        if (this.isTowerDangerDetectedIn360(3.2D, 1.85D)) {
+        // Ne JAMAIS bloquer l'assaut en hauteur (dismountTopGoombaOntoLedge) derrière la vérification 360° au sol !
+        boolean targetElevatedForBypass = effectiveTarget != null && (effectiveTarget.getY() - this.getY()) >= 1.85D;
+        if (!targetElevatedForBypass && this.isTowerDangerDetectedIn360(3.2D, 1.85D)) {
             this.towerNoUtilityTicks = 0;
             return;
         }
@@ -2472,31 +2706,12 @@ public class GoombaEntity extends HostileMarioEntity {
             // COURTE ÉCHELLE : Dès que la tour peut atteindre l'élévation de la cible perchée !
             // Garder assez de porteurs pour le retour, en tenant compte des tailles individuelles.
             if (topGoomba.getY() >= effectiveTarget.getY() - LEDGE_STEP) {
-                Vec3 landingSpot = this.findLedgeLandingPos(effectiveTarget);
-                if (landingSpot != null) {
-                    LedgeJumpTrajectory trajectory = topGoomba.calculateLedgeJumpTrajectory(topGoomba.position(), landingSpot);
-                    if (trajectory != null) {
-                        this.dismountTopGoombaOntoLedge(effectiveTarget, landingSpot, trajectory);
-                        this.towerDisassembleStepCooldown = 8;
-                        this.towerNoUtilityTicks = 0;
-                        return;
-                    }
-                }
-
-                // Repositionnement actif de la pile de Goombas au bord de là où elle doit monter :
-                BlockPos ledgeGround = this.findLedgeGroundApproachPos(effectiveTarget);
-                if (ledgeGround != null) {
-                    double targetX = ledgeGround.getX() + 0.5D;
-                    double targetZ = ledgeGround.getZ() + 0.5D;
-                    if (this.distanceToSqr(targetX, this.getY(), targetZ) > 0.15D) {
-                        this.getMoveControl().setWantedPosition(targetX, this.getY(), targetZ, this.getNavigationSpeedModifier(this.getTargetWalkSpeed()));
-                        double dx = effectiveTarget.getX() - this.getX();
-                        double dz = effectiveTarget.getZ() - this.getZ();
-                        float lookYaw = (float) (Math.atan2(dz, dx) * (180.0D / Math.PI)) - 90.0F;
-                        this.setYRot(lookYaw);
-                        this.yBodyRot = lookYaw;
-                        this.yHeadRot = lookYaw;
-                    }
+                var jump = GoombaTowerAI.findLanding(topGoomba, effectiveTarget);
+                if (jump != null) {
+                    this.dismountTopGoombaOntoLedge(effectiveTarget, jump.spot(), jump.trajectory());
+                    this.towerDisassembleStepCooldown = 8;
+                    this.towerNoUtilityTicks = 0;
+                    return;
                 }
             }
 
@@ -2582,124 +2797,7 @@ public class GoombaEntity extends HostileMarioEntity {
      */
     @Nullable
     public LedgeJumpTrajectory calculateLedgeJumpTrajectory(Vec3 startPos, Vec3 targetPos) {
-        double dx = targetPos.x - startPos.x;
-        double dz = targetPos.z - startPos.z;
-        double horizDist = Math.sqrt(dx * dx + dz * dz);
-        double dy = targetPos.y - startPos.y;
-
-        // Si la distance horizontale est trop grande (> 2.85 blocs), le saut est impossible sans risquer de rater le bloc et tomber
-        if (horizDist > 2.85D) {
-            return null;
-        }
-
-        // Si la différence de hauteur est trop importante :
-        // Un Goomba ne peut pas sauter plus haut que 1.85 bloc depuis sa position.
-        // Si le perchoir est plus haut, la tour doit recruter un autre Goomba d'abord !
-        if (dy > 1.85D || dy < -6.0D) {
-            return null;
-        }
-
-        // Si la tour est déjà quasi au-dessus du bloc (< 0.25 bloc), un simple petit pas en avant suffit
-        if (horizDist < 0.25D) {
-            double vh = 0.12D;
-            double dirX = horizDist > 0.01D ? (dx / horizDist) : 0.0D;
-            double dirZ = horizDist > 0.01D ? (dz / horizDist) : 0.0D;
-            return new LedgeJumpTrajectory(new Vec3(dirX * vh, 0.28D, dirZ * vh), 8);
-        }
-
-        double normX = dx / horizDist;
-        double normZ = dz / horizDist;
-
-        LedgeJumpTrajectory bestTraj = null;
-        double bestScore = Double.MAX_VALUE;
-
-        // Teste les temps de vol réalistes (entre 7 et 16 ticks = 0.35s à 0.80s)
-        for (int T = 7; T <= 16; T++) {
-            // Vitesse horizontale initiale requise pour parcourir exactement horizDist en T ticks :
-            // D(T) = vh * (1 - 0.91^T) / 0.09
-            double vh0 = horizDist * (0.09D / (1.0D - Math.pow(0.91D, T)));
-            if (vh0 > 0.58D) {
-                continue; // Vitesse de propulsion trop violente, risque de dérapage
-            }
-
-            // Calcul des coefficients verticaux discrets Minecraft :
-            // v_y(k+1) = (v_y(k) - 0.08) * 0.98
-            double sumMu = 0.0D;
-            double muK = 1.0D;
-            double gravityDrop = 0.0D;
-            double currentGravTerm = 0.0D;
-
-            for (int k = 0; k < T; k++) {
-                sumMu += muK;
-                if (k > 0) {
-                    currentGravTerm = (currentGravTerm + 0.08D) * 0.98D;
-                    gravityDrop += currentGravTerm;
-                }
-                muK *= 0.98D;
-            }
-
-            // vy0 requis pour atteindre au moins dy à la fin des T ticks :
-            double rawVy0 = (dy + gravityDrop) / sumMu;
-            double vy0 = dy <= 0.2D ? Math.max(0.24D, Math.min(0.38D, rawVy0)) : rawVy0;
-
-            // Le Goomba doit effectuer une impulsion ascendante crédible et sécurisée
-            if (vy0 < 0.18D || vy0 > 0.62D) {
-                continue;
-            }
-
-            // SIMULATION DE LA TRAJECTOIRE TICK PAR TICK :
-            // Vérifie qu'aucun bloc solide n'obstrue la parabole (plafond, coin de mur, etc.)
-            // et que l'arc s'élève bien au-dessus du niveau du sol pour franchir le rebord !
-            double simX = startPos.x;
-            double simY = startPos.y;
-            double simZ = startPos.z;
-            double simVx = normX * vh0;
-            double simVy = vy0;
-            double simVz = normZ * vh0;
-            boolean collisionDetected = false;
-            double maxY = simY;
-
-            for (int step = 0; step < T; step++) {
-                simX += simVx;
-                simY += simVy;
-                simZ += simVz;
-                if (simY > maxY) {
-                    maxY = simY;
-                }
-
-                // Pour les étapes intermédiaires en l'air, vérifie les collisions
-                if (step < T - 1) {
-                    AABB boxAtStep = this.getBoundingBox().move(simX - startPos.x, simY - startPos.y, simZ - startPos.z);
-                    if (!this.level().noCollision(this, boxAtStep)) {
-                        collisionDetected = true;
-                        break;
-                    }
-                }
-
-                simVy = (simVy - 0.08D) * 0.98D;
-                simVx *= 0.91D;
-                simVz *= 0.91D;
-            }
-
-            if (collisionDetected) {
-                continue;
-            }
-
-            // L'apogée du saut doit franchir le niveau de la plateforme avec une marge de sécurité
-            double minRequiredPeak = Math.max(startPos.y, targetPos.y) + 0.10D;
-            if (maxY < minRequiredPeak) {
-                continue;
-            }
-
-            // Préfère la trajectoire dont l'impulsion verticale est la plus proche du saut naturel Mario (0.42)
-            double score = Math.abs(vy0 - 0.42D) + (Math.abs(vh0 - 0.32D) * 0.5D);
-            if (score < bestScore) {
-                bestScore = score;
-                bestTraj = new LedgeJumpTrajectory(new Vec3(normX * vh0, vy0, normZ * vh0), T);
-            }
-        }
-
-        return bestTraj;
+        return GoombaTowerAI.calculateLedgeJumpTrajectory(this, startPos, targetPos);
     }
 
     /**
@@ -2756,80 +2854,8 @@ public class GoombaEntity extends HostileMarioEntity {
         }
     }
 
-    /**
-     * Recherche un bloc praticable sur le perchoir de la cible où le Goomba peut atterrir lors de la courte échelle.
-     */
-    @Nullable
-    private Vec3 findLedgeLandingPos(LivingEntity target) {
-        GoombaEntity topGoomba = this.getTowerTopGoomba();
-        BlockPos topPos = topGoomba.blockPosition();
-        BlockPos targetPos = target.blockPosition();
-        int targetY = targetPos.getY();
-
-        BlockPos bestPos = null;
-        double closestDistSq = Double.MAX_VALUE;
-
-        // Recherche en priorité dans un rayon atteignable (<= 2.80 blocs) autour du haut de la tour au niveau de la plateforme
-        for (int dx = -3; dx <= 3; dx++) {
-            for (int dz = -3; dz <= 3; dz++) {
-                double horizD = Math.sqrt(dx * dx + dz * dz);
-                if (horizD > 2.80D) continue;
-                for (int dy = -2; dy <= 2; dy++) {
-                    BlockPos candidate = new BlockPos(topPos.getX() + dx, targetY + dy, topPos.getZ() + dz);
-                    if (this.isWalkableLedge(candidate)) {
-                        double dToTop = topGoomba.distanceToSqr(candidate.getX() + 0.5D, candidate.getY(), candidate.getZ() + 0.5D);
-                        double dToTarget = target.distanceToSqr(candidate.getX() + 0.5D, candidate.getY(), candidate.getZ() + 0.5D);
-                        // Viser à côté de la cible : un golem au bord repousse les arrivants dans le vide.
-                        double score = dToTop + dToTarget * 0.25D;
-                        double reach = (target.getBbWidth() + topGoomba.getBbWidth()) * 0.5D;
-                        double offsetX = Math.abs(candidate.getX() + 0.5D - target.getX());
-                        double offsetZ = Math.abs(candidate.getZ() + 0.5D - target.getZ());
-                        if (offsetX < reach && offsetZ < reach) score += offsetX + offsetZ < 0.5D ? 8.0D : 3.0D;
-                        if (dToTop > 2.85D * 2.85D && (dx * dx + dz * dz) > 4) continue;
-                        if (score < closestDistSq) {
-                            closestDistSq = score;
-                            bestPos = candidate;
-                        }
-                    }
-                }
-            }
-        }
-
-        // Fallback : recherche autour de la cible à portée de saut
-        if (bestPos == null) {
-            for (int dx = -2; dx <= 2; dx++) {
-                for (int dz = -2; dz <= 2; dz++) {
-                    double horizD = Math.sqrt((targetPos.getX() + dx - topPos.getX()) * (targetPos.getX() + dx - topPos.getX())
-                            + (targetPos.getZ() + dz - topPos.getZ()) * (targetPos.getZ() + dz - topPos.getZ()));
-                    if (horizD > 2.80D) continue;
-                    for (int dy = -2; dy <= 1; dy++) {
-                        BlockPos candidate = targetPos.offset(dx, dy, dz);
-                        if (this.isWalkableLedge(candidate)) {
-                            double d = topGoomba.distanceToSqr(candidate.getX() + 0.5D, candidate.getY(), candidate.getZ() + 0.5D);
-                            if (d < closestDistSq) {
-                                closestDistSq = d;
-                                bestPos = candidate;
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        if (bestPos != null) {
-            BlockPos below = bestPos.below();
-            VoxelShape shape = this.level().getBlockState(below).getCollisionShape(this.level(), below);
-            double surfaceY = shape.isEmpty() ? (double) bestPos.getY() : (below.getY() + shape.max(Direction.Axis.Y));
-            return new Vec3(bestPos.getX() + 0.5D, surfaceY, bestPos.getZ() + 0.5D);
-        }
-        return null;
-    }
-
-    private boolean isWalkableLedge(BlockPos pos) {
-        BlockPos below = pos.below();
-        return !this.level().getBlockState(below).getCollisionShape(this.level(), below).isEmpty()
-                && this.level().getBlockState(pos).getCollisionShape(this.level(), pos).isEmpty()
-                && this.level().getBlockState(pos.above()).getCollisionShape(this.level(), pos.above()).isEmpty();
+    boolean isWalkableLedge(BlockPos pos) {
+        return isWalkableSpace(pos);
     }
 
     /**
@@ -2922,9 +2948,10 @@ public class GoombaEntity extends HostileMarioEntity {
             baseAngle = this.random.nextDouble() * 2.0D * Math.PI;
         }
 
+        this.releaseDeployedAllies();
         int count = riders.size();
 
-        // 2. Démonter chaque passager de haut en bas en lui donnant son impulsion d'éjection en cloche
+        // 2. Démonter chaque passager de haut en bas en lui donnant son impulsion d'éjection dans une direction sûre
         for (int i = count - 1; i >= 0; i--) {
             GoombaEntity rider = riders.get(i);
             Vec3 riderPos = rider.position();
@@ -2935,19 +2962,26 @@ public class GoombaEntity extends HostileMarioEntity {
             rider.dismountHopTicks = 24;
             rider.stackAttemptCooldown = 140;
 
-            // Calcul de l'angle d'éjection pour chaque Goomba :
-            // Si poursuite d'un ennemi : éventail harmonieux vers la cible
-            // Si fin d'agression / aucun but : répartition uniforme radiale à 360° en étoile où toutes les directions sont distinctes
-            double angle;
+            double desiredAngle;
             if (effectiveTarget != null) {
                 double spreadOffset = count > 1
                         ? ((i + 1) - (count + 1) / 2.0D) * (Math.PI / Math.max(2, count))
                         : ((this.random.nextBoolean() ? 1.0D : -1.0D) * (Math.PI / 4.0D));
-                angle = baseAngle + spreadOffset + ((this.random.nextDouble() - 0.5D) * 0.25D);
+                desiredAngle = baseAngle + spreadOffset + ((this.random.nextDouble() - 0.5D) * 0.25D);
             } else {
                 double step = (2.0D * Math.PI) / count;
                 double jitter = (this.random.nextDouble() - 0.5D) * (step * 0.30D);
-                angle = baseAngle + (i * step) + jitter;
+                desiredAngle = baseAngle + (i * step) + jitter;
+            }
+            double angle = desiredAngle;
+            for (int tryIdx = 0; tryIdx < 8; tryIdx++) {
+                double cand = desiredAngle + (tryIdx == 0 ? 0.0D : tryIdx * (Math.PI / 4.0D));
+                double tx = this.getX() + Math.cos(cand) * 2.2D;
+                double tz = this.getZ() + Math.sin(cand) * 2.2D;
+                if (this.isSafeGroundColumn(tx, this.getY(), tz, SAFE_GOOMBA_DROP_HEIGHT)) {
+                    angle = cand;
+                    break;
+                }
             }
             double dirX = Math.cos(angle);
             double dirZ = Math.sin(angle);
@@ -3042,6 +3076,7 @@ public class GoombaEntity extends HostileMarioEntity {
         if (riders.isEmpty()) {
             return false;
         }
+        this.releaseDeployedAllies();
         for (int i = riders.size() - 1; i >= 0; i--) {
             GoombaEntity rider = riders.get(i);
             Vec3 riderPos = rider.position();
@@ -3078,17 +3113,21 @@ public class GoombaEntity extends HostileMarioEntity {
         double bestDistSq = Double.MAX_VALUE;
         for (int dx = -radius; dx <= radius; dx++) {
             for (int dz = -radius; dz <= radius; dz++) {
-                for (int dy = -1; dy <= 2; dy++) {
-                    BlockPos pos = origin.offset(dx, dy, dz);
-                    if (this.level().getFluidState(pos).isEmpty()
-                            && this.level().getFluidState(pos.below()).isEmpty()
-                            && this.level().getBlockState(pos.below()).isSolidRender(this.level(), pos.below())
-                            && this.level().getBlockState(pos).isAir()) {
+                double hSq = dx * dx + dz * dz;
+                if (hSq >= bestDistSq || hSq > radius * radius) continue;
+                for (int dy = 2; dy >= -1; dy--) {
+                    int x = origin.getX() + dx;
+                    int y = origin.getY() + dy;
+                    int z = origin.getZ() + dz;
+                    double topY = GoombaTerrain.findStandSurfaceY(this.level(), x, y, z, this);
+                    if (Double.isFinite(topY)) {
+                        BlockPos pos = new BlockPos(x, Mth.floor(topY + 0.05D), z);
                         double dSq = pos.distSqr(origin);
                         if (dSq < bestDistSq) {
                             bestDistSq = dSq;
                             best = pos;
                         }
+                        break;
                     }
                 }
             }
@@ -3097,16 +3136,27 @@ public class GoombaEntity extends HostileMarioEntity {
     }
 
     private boolean tickGoomnutDistraction() {
-        List<net.minecraft.world.entity.item.ItemEntity> goomnuts = this.level().getEntitiesOfClass(
-                net.minecraft.world.entity.item.ItemEntity.class,
-                this.getBoundingBox().inflate(12.0D, 4.0D, 12.0D),
-                item -> item.isAlive() && !item.getItem().isEmpty()
-                        && "goomnut".equals(net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(item.getItem().getItem()).getPath())
-        );
-        if (goomnuts.isEmpty()) {
+        if (((this.tickCount + this.getId()) % 5) != 0) {
             return false;
         }
-        net.minecraft.world.entity.item.ItemEntity nut = this.nearestEntity(goomnuts);
+        net.minecraft.world.phys.AABB box = this.getBoundingBox().inflate(12.0D, 4.0D, 12.0D);
+        List<net.minecraft.world.entity.item.ItemEntity> pool = this.level() instanceof ServerLevel sl
+                ? GoombaTickCache.getItems(sl, box)
+                : this.level().getEntitiesOfClass(net.minecraft.world.entity.item.ItemEntity.class, box, Entity::isAlive);
+        net.minecraft.world.entity.item.ItemEntity nut = null;
+        double bestDistSq = Double.MAX_VALUE;
+        for (net.minecraft.world.entity.item.ItemEntity item : pool) {
+            if (item.isAlive() && item.getItem().is(ModItems.GOOMNUT.get())) {
+                double dSq = this.distanceToSqr(item);
+                if (dSq < bestDistSq) {
+                    bestDistSq = dSq;
+                    nut = item;
+                }
+            }
+        }
+        if (nut == null) {
+            return false;
+        }
         if (this.getGoombaState() == GOOMBA_STATE_SLEEPING) {
             this.setGoombaState(GOOMBA_STATE_IDLE);
         }
@@ -3172,25 +3222,7 @@ public class GoombaEntity extends HostileMarioEntity {
 
     @Nullable
     private Player findWakeUpPlayerForSleepingMob() {
-        List<Player> nearbyPlayers = this.level().getEntitiesOfClass(
-                Player.class,
-                this.getBoundingBox().inflate(6.5D, 3.0D, 6.5D),
-                p -> p.isAlive() && !p.isCreative() && !p.isSpectator() && !this.isPlayerMaskedFromGoomba(p)
-        );
-        Player closestCulprit = null;
-        double closestDistSq = Double.MAX_VALUE;
-        for (Player player : nearbyPlayers) {
-            double distSq = this.distanceToSqr(player);
-            boolean isSneaking = player.isShiftKeyDown() || player.isCrouching();
-            boolean tooCloseWhileSneaking = isSneaking && distSq <= 2.0D * 2.0D;
-            double audibleRange = getPlayerAudibleSoundRange(player);
-            boolean noisyOrUnstealthedClose = !isSneaking && (distSq <= 4.5D * 4.5D || (audibleRange > 0.0D && distSq <= audibleRange * audibleRange));
-            if ((tooCloseWhileSneaking || noisyOrUnstealthedClose) && distSq < closestDistSq) {
-                closestDistSq = distSq;
-                closestCulprit = player;
-            }
-        }
-        return closestCulprit;
+        return GoombaPerception.findWakeUpPlayerForSleepingMob(this);
     }
 
     private boolean tickGoombaNightSleep() {
@@ -3230,7 +3262,7 @@ public class GoombaEntity extends HostileMarioEntity {
             return true;
         }
 
-        if (isNight && !this.isInWater() && this.onGround() && wakeCulprit == null
+        if (isNight && ((this.tickCount + this.getId()) % 5 == 0) && !this.isInWater() && this.onGround() && wakeCulprit == null
                 && this.getTarget() == null && this.getAlertState() == ALERT_NONE
                 && this.targetInvestigateTicks <= 0 && this.getGoombaState() == GOOMBA_STATE_IDLE) {
             if (!this.isPassenger() && !this.isVehicle()) {
@@ -3344,12 +3376,25 @@ public class GoombaEntity extends HostileMarioEntity {
 
     // Même classement pour le chef et les renforts, indépendamment de l'ordre des ticks.
     @Nullable
-    private GoombaEntity findSiegeBase(LivingEntity target) {
+    GoombaEntity findSiegeBase(LivingEntity target) {
+        if (this.level() instanceof ServerLevel sl) {
+            boolean[] hit = new boolean[1];
+            GoombaEntity cached = GoombaTickCache.getCachedSiegeBase(sl, target.getId(), hit);
+            if (hit[0]) return cached;
+            GoombaEntity computed = computeSiegeBase(target);
+            GoombaTickCache.putCachedSiegeBase(sl, target.getId(), computed);
+            return computed;
+        }
+        return computeSiegeBase(target);
+    }
+
+    @Nullable
+    private GoombaEntity computeSiegeBase(LivingEntity target) {
         GoombaEntity best = null;
         int bestSize = 0;
         double bestDistance = Double.MAX_VALUE;
         for (GoombaEntity candidate : level().getEntitiesOfClass(GoombaEntity.class,
-                getBoundingBox().inflate(32, 18, 32),
+                target.getBoundingBox().inflate(20, 18, 20),
                 e -> e.isGoomba() && e.isAlive() && !e.isCrushed() && !e.isPassenger()
                         && (e.onGround() || e.isVehicle()) && e.stackJumpTicks == 0
                         && e.assaultBaseId == -1 && e.rescueDutyStrandedId == -1
@@ -3437,161 +3482,44 @@ public class GoombaEntity extends HostileMarioEntity {
      * - Si la cible est sur un pilier ou mur plein : bloc au sol praticable en plein air adjacent au pilier.
      */
     public BlockPos findGroundStagingPos(LivingEntity target) {
-        BlockPos targetPos = target.blockPosition();
-        int targetY = targetPos.getY();
-        int minY = Math.max(this.level().getMinBuildHeight(), this.blockPosition().getY() - 6);
-
-        GoombaEntity base = findSiegeBase(target);
-        if (base != null && base != this) return base.blockPosition();
-
-        // 1. Recherche intelligente des colonnes en plein air directement adjacentes aux rebords de la plateforme de la cible
-        BlockPos bestOpenGround = null;
-        double bestScore = Double.MAX_VALUE;
-
-        // Scan en anneaux concentriques autour de la cible jusqu'à 22 blocs de distance horizontale
-        for (int r = 1; r <= 22; r++) {
-            boolean foundLedgeAtThisRadius = false;
-            for (int dx = -r; dx <= r; dx++) {
-                for (int dz = -r; dz <= r; dz++) {
-                    if (Math.abs(dx) != r && Math.abs(dz) != r) {
-                        continue;
-                    }
-                    int colX = targetPos.getX() + dx;
-                    int colZ = targetPos.getZ() + dz;
-
-                    // Cherche le sol le plus haut en descendant depuis le niveau de la cible
-                    for (int y = targetY; y >= minY; y--) {
-                        BlockPos check = new BlockPos(colX, y, colZ);
-                        BlockState state = this.level().getBlockState(check);
-                        if (!state.getCollisionShape(this.level(), check).isEmpty()) {
-                            BlockPos standPos = check.above();
-                            if (standPos.getY() < targetY && this.isWalkableSpace(standPos)) {
-                                // CONDITION CRUCIALE : La colonne au-dessus de standPos doit être 100% EN PLEIN AIR
-                                // (zéro bloc solide/plafond) jusqu'au niveau de la cible + 1 bloc !
-                                if (this.hasVerticalClearance(standPos, targetY + 1)) {
-                                    // Si la tour cherche un autre moyen de monter (phase 1), on évite le flanc/secteur ayant échoué
-                                    if (this.siegeAttemptPhase == 1 && this.failedStagingPos != null) {
-                                        double distFromFailedSq = standPos.distSqr(this.failedStagingPos);
-                                        if (distFromFailedSq < 16.0D) {
-                                            break;
-                                        }
-                                    }
-                                    boolean nearLedge = this.isAdjacentToPlatformLedge(standPos, targetY);
-                                    double distToPlayerSq = (dx * dx) + (dz * dz);
-                                    // Tie-breaker déterministe pour synchroniser 100% de la meute sur le même point d'assaut
-                                    double tieBreaker = (Math.atan2(dz, dx) + Math.PI) * 0.05D;
-                                    double score = distToPlayerSq + (nearLedge ? 0.0D : 400.0D) + tieBreaker;
-                                    if (score < bestScore) {
-                                        bestScore = score;
-                                        bestOpenGround = standPos;
-                                        if (nearLedge) {
-                                            foundLedgeAtThisRadius = true;
-                                        }
-                                    }
-                                }
-                            }
-                            break;
-                        }
-                    }
-                }
-            }
-            if (bestOpenGround != null && foundLedgeAtThisRadius) {
-                return bestOpenGround;
-            }
+        if (this.level() instanceof ServerLevel sl) {
+            BlockPos tPos = target.blockPosition();
+            long key = (((long) tPos.getX() & 0x3FFFFFL) << 42)
+                    | (((long) tPos.getZ() & 0x3FFFFFL) << 20)
+                    | (((long) tPos.getY() & 0x3FFL) << 10)
+                    | (((long) this.siegeAttemptPhase & 0x3L) << 8)
+                    | (this.failedStagingPos != null ? (this.failedStagingPos.hashCode() & 0xFFL) : 0xFFL);
+            BlockPos cached = GoombaTickCache.getCachedStagingPos(sl, key, sl.getGameTime());
+            if (cached != null) return cached;
+            BlockPos computed = GoombaTowerAI.findGroundStagingPos(this, target);
+            GoombaTickCache.putCachedStagingPos(sl, key, computed, sl.getGameTime());
+            return computed;
         }
-
-        if (bestOpenGround != null) {
-            return bestOpenGround;
-        }
-
-        // 2. Si aucune colonne 100% dégagée n'est trouvée (ex: plafond bas dans une grotte fermée),
-        // recherche la position au sol ayant la HAUTEUR SOUS PLAFOND MAXIMALE !
-        BlockPos bestMaxClearanceGround = null;
-        int maxClearanceFound = 0;
-        double minPenalty = Double.MAX_VALUE;
-
-        for (int dx = -6; dx <= 6; dx++) {
-            for (int dz = -6; dz <= 6; dz++) {
-                int colX = targetPos.getX() + dx;
-                int colZ = targetPos.getZ() + dz;
-                for (int y = targetY; y >= minY; y--) {
-                    BlockPos check = new BlockPos(colX, y, colZ);
-                    BlockState state = this.level().getBlockState(check);
-                    if (!state.getCollisionShape(this.level(), check).isEmpty()) {
-                        BlockPos standPos = check.above();
-                        if (standPos.getY() < targetY && this.isWalkableSpace(standPos)) {
-                            if (this.siegeAttemptPhase == 1 && this.failedStagingPos != null) {
-                                double distFromFailedSq = standPos.distSqr(this.failedStagingPos);
-                                if (distFromFailedSq < 16.0D) {
-                                    break;
-                                }
-                            }
-                            int clearance = this.getColumnClearanceHeight(standPos, targetY + 1);
-                            double distSq = this.distanceToSqr(standPos.getX() + 0.5D, standPos.getY(), standPos.getZ() + 0.5D);
-                            if (clearance > maxClearanceFound || (clearance == maxClearanceFound && distSq < minPenalty)) {
-                                maxClearanceFound = clearance;
-                                minPenalty = distSq;
-                                bestMaxClearanceGround = standPos;
-                            }
-                        }
-                        break;
-                    }
-                }
-            }
-        }
-
-        return bestMaxClearanceGround != null ? bestMaxClearanceGround : this.blockPosition();
+        return GoombaTowerAI.findGroundStagingPos(this, target);
     }
 
     public boolean isAdjacentToPlatformLedge(BlockPos standPos, int playerY) {
-        for (int dx = -2; dx <= 2; dx++) {
-            for (int dz = -2; dz <= 2; dz++) {
-                if (dx == 0 && dz == 0) continue;
-                for (int dy = -2; dy <= 2; dy++) {
-                    BlockPos candidate = new BlockPos(standPos.getX() + dx, playerY + dy, standPos.getZ() + dz);
-                    if (this.isWalkableLedge(candidate)) {
-                        return true;
-                    }
-                }
-            }
-        }
-        return false;
+        return GoombaTowerAI.isAdjacentToPlatformLedge(this, standPos, playerY);
     }
 
     public boolean hasVerticalClearance(BlockPos groundPos, int targetY) {
-        int startY = groundPos.getY();
-        int endY = Math.max(startY + 2, targetY);
-        for (int y = startY; y <= endY; y++) {
-            BlockPos check = new BlockPos(groundPos.getX(), y, groundPos.getZ());
-            if (!this.level().getBlockState(check).getCollisionShape(this.level(), check).isEmpty()) {
-                return false;
-            }
-        }
-        return true;
+        return GoombaTowerAI.hasVerticalClearance(this, groundPos, targetY);
     }
 
     public int getColumnClearanceHeight(BlockPos groundPos, int maxY) {
-        int count = 0;
-        for (int y = groundPos.getY(); y <= maxY; y++) {
-            BlockPos check = new BlockPos(groundPos.getX(), y, groundPos.getZ());
-            if (!this.level().getBlockState(check).getCollisionShape(this.level(), check).isEmpty()) {
-                break;
-            }
-            count++;
-        }
-        return count;
+        return GoombaTowerAI.getColumnClearanceHeight(this, groundPos, maxY);
     }
 
     public boolean hasVerticalSiegeClearance(double neededHeight) {
-        int targetY = (int) Math.ceil(this.getY() + neededHeight);
-        return this.hasVerticalClearance(this.blockPosition(), targetY);
+        return GoombaTerrain.hasVerticalClearanceFromY(
+                this.level(), this.blockPosition().getX(), this.getY(),
+                this.getY() + neededHeight, this.blockPosition().getZ(),
+                Math.max(0.25D, this.getBbWidth() * 0.45D));
     }
 
-    private boolean isWalkableSpace(BlockPos pos) {
-        BlockPos below = pos.below();
-        return !this.level().getBlockState(below).getCollisionShape(this.level(), below).isEmpty()
-                && this.level().getBlockState(pos).getCollisionShape(this.level(), pos).isEmpty()
-                && this.level().getBlockState(pos.above()).getCollisionShape(this.level(), pos.above()).isEmpty();
+    boolean isWalkableSpace(BlockPos pos) {
+        double topY = GoombaTerrain.findStandSurfaceY(level(), pos.getX(), pos.getY(), pos.getZ(), this);
+        return Double.isFinite(topY) && Math.abs(topY - pos.getY()) <= 1.05D;
     }
 
     public boolean isTargetedForStacking() {
@@ -3624,12 +3552,7 @@ public class GoombaEntity extends HostileMarioEntity {
         if (getTowerTopGoomba().getY() < target.getY() - LEDGE_STEP) {
             return false;
         }
-        Vec3 landingSpot = this.findLedgeLandingPos(target);
-        if (landingSpot == null) {
-            return false;
-        }
-        GoombaEntity topGoomba = this.getTowerTopGoomba();
-        return topGoomba.calculateLedgeJumpTrajectory(topGoomba.position(), landingSpot) != null;
+        return GoombaTowerAI.findLanding(getTowerTopGoomba(), target) != null;
     }
 
     /**
@@ -3766,7 +3689,11 @@ public class GoombaEntity extends HostileMarioEntity {
      * Tant que le Goomba n'a pas sauté à bord ou est en vol vers la tour, la tour ne se désassemble pas !
      */
     public boolean isRescueTowerInService() {
-        if (!"goomba".equalsIgnoreCase(this.getMobId()) || this.isPassenger()) {
+        if (!this.isGoomba() || this.isPassenger() || !this.isVehicle()) {
+            return false;
+        }
+        if (this.level() instanceof ServerLevel sl && !GoombaTickCache.hasAnyStranded(sl)
+                && GoombaTickCache.getActiveJumper(sl, this.getId()) == null) {
             return false;
         }
         return !this.level().getEntitiesOfClass(
@@ -3777,7 +3704,7 @@ public class GoombaEntity extends HostileMarioEntity {
                         && !e.isCrushed()
                         && !e.isPassenger()
                         && !e.isVehicle()
-                        && "goomba".equalsIgnoreCase(e.getMobId())
+                        && e.isGoomba()
                         && ((e.getY() > this.getY() + this.getTowerTotalHeight() - 0.5D && (e.isStrandedAtDangerousHeight() || e.isOnElevatedPlatform()))
                             || (e.stackJumpTicks > 0 && e.stackingTargetId == this.getId()))
         ).isEmpty();
@@ -3790,16 +3717,16 @@ public class GoombaEntity extends HostileMarioEntity {
                 || ally.tickCount > ally.returnDeadline || distanceToSqr(ally) > 32 * 32);
         if (deployedGoombas.isEmpty()) {
             if (!isVehicle() || isValidAttackTarget(getTarget()) || hasActiveClimber()) return false;
-            // Une dispersion en éventail peut renvoyer le dernier porteur sur le perchoir.
-            // Démonter la colonne par le haut, en utilisant le même couloir de descente.
             GoombaEntity top = getTowerTopGoomba();
             if (top == this) return false;
-            Vec3 start = top.position();
+            double topY = top.getY();
             top.stopRiding();
-            top.setPos(start);
+            GoombaRescueAI.DescentLane lane = GoombaRescueAI.findDescentLane(top, this, 0.0D);
+            top.setPos(lane.pos().x, topY, lane.pos().z);
             top.assaultBaseId = getId();
             top.assaultEnemyId = -1;
-            top.returnDeadline = top.tickCount + 80;
+            int scaledTicks = Math.max(80, (int) Math.ceil((topY - getY()) * 18.0D) + 40);
+            top.returnDeadline = top.tickCount + scaledTicks;
             top.beginTowerDescent(this);
             deployedGoombas.add(top.getId());
         }
@@ -3823,7 +3750,9 @@ public class GoombaEntity extends HostileMarioEntity {
         stackJumpTicks = 0;
         stackingTargetId = -1;
         descendingTowerBaseId = base.getId();
-        descendingTowerTicks = 80;
+        descendingTowerTicks = Math.max(80, (int) Math.ceil(Math.max(1.0D, getY() - base.getY()) * 18.0D) + 40);
+        descentStallTicks = 0;
+        descentLastY = getY();
         getNavigation().stop();
         setDeltaMovement(Vec3.ZERO);
         fallDistance = 0;
@@ -3843,14 +3772,24 @@ public class GoombaEntity extends HostileMarioEntity {
                 || !base.deployedGoombas.contains(getId()) || tickCount > returnDeadline) {
             assaultBaseId = -1;
             returningToTower = false;
+            ledgeAssaultTicks = 0;
             return false;
         }
         if (!onGround() || dismountHopTicks > 0) return false;
+        GoombaEntity baseTop = base.getTowerTopGoomba();
+        double topHeadY = baseTop.getY() + baseTop.getBbHeight();
+        // Si la tour a été cassée/raccourcie (Jenga ou mort d'un porteur), libère immédiatement pour déclencher le secours !
+        if (getY() - topHeadY > SAFE_GOOMBA_DROP_HEIGHT + 0.25D) {
+            base.deployedGoombas.remove(getId());
+            assaultBaseId = -1;
+            returningToTower = false;
+            ledgeAssaultTicks = 0;
+            return false;
+        }
         if (getY() - base.getY() < SAFE_GOOMBA_DROP_HEIGHT) {
             assaultBaseId = -1;
             returningToTower = false;
             if (getY() - base.getY() < 1.0D) {
-                // Saut manqué : réintégrer la file au lieu de poursuivre au pied du mur.
                 ledgeAssaultTicks = 0;
                 stackAttemptCooldown = Math.min(20, stackAttemptCooldown);
             }
@@ -3876,10 +3815,14 @@ public class GoombaEntity extends HostileMarioEntity {
             getNavigation().stop();
             return true;
         }
-        if (tickCount % 8 == 0) {
-            BlockPos edge = findPlatformLedgeAdjacentTo(base.getTowerTopGoomba().position());
-            if (edge != null) getNavigation().moveTo(edge.getX() + 0.5D, edge.getY(), edge.getZ() + 0.5D,
-                    getNavigationSpeedModifier(getTargetWalkSpeed()));
+        if (tickCount % 6 == 0) {
+            BlockPos edge = findPlatformLedgeAdjacentTo(baseTop.position());
+            if (edge != null) {
+                double ex = edge.getX() + 0.5D;
+                double ez = edge.getZ() + 0.5D;
+                GoombaCombatAI.steerAroundDropToward(this, ex, edge.getY(), ez,
+                        getNavigationSpeedModifier(getTargetWalkSpeed()), ex - getX(), ez - getZ());
+            }
         }
         return true;
     }
@@ -3890,56 +3833,59 @@ public class GoombaEntity extends HostileMarioEntity {
      * et où aucune pente douce / escalier ne lui permet de descendre à pied en sécurité.
      */
     public boolean isStrandedAtDangerousHeight() {
-        if (!"goomba".equalsIgnoreCase(this.getMobId())) {
-            return false;
-        }
-        if (this.cachedStrandedTick == this.tickCount) {
-            return this.cachedStrandedResult;
-        }
-        this.cachedStrandedTick = this.tickCount;
         if (!this.isAlive() || this.isCrushed() || this.isPassenger() || this.isVehicle()) {
-            this.cachedStrandedResult = false;
             return false;
         }
         if (!this.onGround() || this.stackJumpTicks > 0 || this.dismountHopTicks > 0 || this.ledgeAssaultTicks > 0) {
-            this.cachedStrandedResult = false;
             return false;
         }
-
-        // RÈGLE D'OR : S'il existe des blocs / marches par lesquels le Goomba peut descendre à pied,
-        // il N'EST PAS COINCÉ et ne doit en aucun cas appeler de congénères pour lui faire une tour !
-        if (this.hasSafeDescentPath()) {
-            this.cachedStrandedResult = false;
-            return false;
-        }
-
-        // Si aucun chemin de descente ni d'espace ouvert n'existe, on vérifie un dénivelé dangereux (>= 3.25 blocs) :
         BlockPos myPos = this.blockPosition();
-        int myY = myPos.getY();
+        if (myPos.equals(this.cachedStrandedPos) && (this.tickCount - this.cachedStrandedTick) < 15) {
+            if (this.cachedStrandedResult && this.level() instanceof ServerLevel sl) {
+                GoombaTickCache.registerStranded(sl, this.getId());
+            }
+            return this.cachedStrandedResult;
+        }
+        this.cachedStrandedTick = this.tickCount;
+        this.cachedStrandedPos = myPos.immutable();
 
+        // Vérifie d'abord l'existence d'un précipice dangereux (>= 3.25 blocs) dans 5x5 avant le BFS coûteux !
+        int myY = myPos.getY();
+        boolean hasDangerousDropNearby = false;
+        BlockPos.MutableBlockPos checkPos = new BlockPos.MutableBlockPos();
+        outer:
         for (int dx = -2; dx <= 2; dx++) {
             for (int dz = -2; dz <= 2; dz++) {
                 if (dx == 0 && dz == 0) continue;
-                BlockPos colTop = myPos.offset(dx, 0, dz);
-                if (this.level().getBlockState(colTop).getCollisionShape(this.level(), colTop).isEmpty()
-                        && this.level().getBlockState(colTop.below()).getCollisionShape(this.level(), colTop.below()).isEmpty()) {
-                    for (int dropY = myY - 1; dropY >= myY - 24; dropY--) {
-                        BlockPos checkPos = new BlockPos(colTop.getX(), dropY, colTop.getZ());
-                        if (!this.level().getBlockState(checkPos).getCollisionShape(this.level(), checkPos).isEmpty()) {
-                            double dropDist = myY - (dropY + 1);
-                            if (dropDist >= SAFE_GOOMBA_DROP_HEIGHT) {
-                                this.cachedStrandedResult = true;
-                                return true;
+                checkPos.set(myPos.getX() + dx, myY, myPos.getZ() + dz);
+                if (this.level().getBlockState(checkPos).getCollisionShape(this.level(), checkPos).isEmpty()) {
+                    checkPos.setY(myY - 1);
+                    if (this.level().getBlockState(checkPos).getCollisionShape(this.level(), checkPos).isEmpty()) {
+                        for (int dropY = myY - 1; dropY >= myY - 24; dropY--) {
+                            checkPos.setY(dropY);
+                            if (!this.level().getBlockState(checkPos).getCollisionShape(this.level(), checkPos).isEmpty()) {
+                                if (myY - (dropY + 1) >= SAFE_GOOMBA_DROP_HEIGHT) {
+                                    hasDangerousDropNearby = true;
+                                    break outer;
+                                }
+                                break;
                             }
-                            break;
                         }
                     }
                 }
             }
         }
+        if (!hasDangerousDropNearby) {
+            this.cachedStrandedResult = false;
+            return false;
+        }
 
-        this.cachedStrandedResult = false;
-        return false;
+        boolean stranded = !this.hasSafeDescentPath();
+        this.cachedStrandedResult = stranded;
+        if (stranded && this.level() instanceof ServerLevel sl) {
+            GoombaTickCache.registerStranded(sl, this.getId());
+        }
+        return stranded;
     }
 
     /**
@@ -3949,10 +3895,14 @@ public class GoombaEntity extends HostileMarioEntity {
      * et redescendent par la tour jusqu'au sol en toute sécurité pour reprendre leur patrouille sur l'herbe !
      */
     private boolean tickGoombaStrandedPlatformReturn() {
-        if (!"goomba".equalsIgnoreCase(this.getMobId()) || this.isPassenger() || this.isVehicle()) {
+        if (this.isPassenger() || this.isVehicle()) {
             return false;
         }
         if (!this.onGround() || this.stackJumpTicks > 0 || this.dismountHopTicks > 0 || this.descendingTowerTicks > 0) {
+            return false;
+        }
+        // Test géométrique AVANT tout scan d'entités (élimine un scan 48x32x48 par Goomba au sol chaque tick !)
+        if (!this.isOnElevatedPlatform() && !this.isStrandedAtDangerousHeight()) {
             return false;
         }
 
@@ -3961,18 +3911,14 @@ public class GoombaEntity extends HostileMarioEntity {
         if (currentTarget != null && currentTarget.isAlive() && this.isValidAttackTarget(currentTarget)) {
             return false;
         }
-        List<LivingEntity> liveEnemies = this.level().getEntitiesOfClass(
-                LivingEntity.class,
-                this.getBoundingBox().inflate(24.0D, 16.0D, 24.0D),
-                this::isValidAttackTarget
-        );
-        if (!liveEnemies.isEmpty()) {
-            return false;
-        }
-
-        // Vérifie si le Goomba est sur une plateforme élevée ou perché à une hauteur dangereuse
-        if (!this.isOnElevatedPlatform() && !this.isStrandedAtDangerousHeight()) {
-            return false;
+        net.minecraft.world.phys.AABB enemyBox = this.getBoundingBox().inflate(24.0D, 16.0D, 24.0D);
+        List<LivingEntity> liveEnemies = this.level() instanceof ServerLevel sl
+                ? GoombaTickCache.getNonGoombaLiving(sl, enemyBox)
+                : this.level().getEntitiesOfClass(LivingEntity.class, enemyBox, this::isValidAttackTarget);
+        for (LivingEntity e : liveEnemies) {
+            if (this.isValidAttackTarget(e)) {
+                return false;
+            }
         }
 
         // Si une tour de secours est prête et alignée en bas : saut autonome balistique immédiat !
@@ -4033,28 +3979,40 @@ public class GoombaEntity extends HostileMarioEntity {
                 ? base.getTowerBottomGoomba()
                 : null;
 
-        double targetX = towerBase != null ? towerBase.getX() : this.getX();
-        double targetZ = towerBase != null ? towerBase.getZ() : this.getZ();
-        double groundY = towerBase != null ? towerBase.getY() : this.getY();
+        GoombaRescueAI.DescentLane laneInfo = towerBase == null
+                ? new GoombaRescueAI.DescentLane(position(), getY())
+                : GoombaRescueAI.findDescentLane(this, towerBase, this.descentStallTicks >= 5 ? 0.55D : 0.0D);
+        double targetX = laneInfo.pos().x;
+        double targetZ = laneInfo.pos().z;
+        double groundY = laneInfo.groundY();
 
-        // Guidage magnétique vers l'axe central de la colonne
+        if (!Double.isNaN(this.descentLastY) && Math.abs(this.getY() - this.descentLastY) < 0.02D) {
+            this.descentStallTicks++;
+        } else {
+            this.descentStallTicks = 0;
+        }
+        this.descentLastY = this.getY();
+
+        // Guidage magnétique vers l'axe central de la colonne dégagée
         double dX = targetX - this.getX();
         double dZ = targetZ - this.getZ();
         double dHoriz = Math.sqrt(dX * dX + dZ * dZ);
-        double corrSpeed = Math.min(0.35D, Math.max(0.08D, dHoriz * 0.75D));
+        double corrSpeed = Math.min(0.38D, Math.max(0.10D, dHoriz * 0.80D));
         double vx = dHoriz > 0.02D ? (dX / dHoriz) * corrSpeed : 0.0D;
         double vz = dHoriz > 0.02D ? (dZ / dHoriz) * corrSpeed : 0.0D;
 
-        // Vitesse de descente contrôlée le long de la tour (environ 11 blocs/sec)
         double descentVy = -0.55D;
 
-        // Atterrissage au sol au point A
-        boolean reachedGround = (this.onGround() && this.getY() <= groundY + 1.2D) || this.getY() <= groundY + 0.35D;
+        // N'effacer l'immunité de chute qu'une fois véritablement au sol (onGround) !
+        boolean reachedGround = this.onGround() && (this.getY() <= groundY + 1.25D || this.descendingTowerTicks == 0);
         if (reachedGround) {
             this.descendingTowerTicks = 0;
             this.descendingTowerBaseId = -1;
+            this.descentStallTicks = 0;
+            this.descentLastY = Double.NaN;
             assaultBaseId = -1;
             returningToTower = false;
+            descendingForRescue = false;
             this.towerDismountFallImmune = false;
             this.towerDismountWasInAir = false;
             this.fallDistance = 0.0F;
@@ -4066,14 +4024,30 @@ public class GoombaEntity extends HostileMarioEntity {
                 this.clearAlertState();
             }
 
-            // Pas de dégagement vers l'extérieur pour libérer la zone de réception
-            double outAngle = this.random.nextDouble() * 2.0D * Math.PI;
-            this.setDeltaMovement(Math.cos(outAngle) * 0.25D, 0.0D, Math.sin(outAngle) * 0.25D);
-            this.hasImpulse = true;
+            // Dégagement uniquement dans une direction sûre (ni falaise, ni eau, ni magma/lave)
+            double baseAngle = this.random.nextDouble() * 2.0D * Math.PI;
+            for (int i = 0; i < 8; i++) {
+                double outAngle = baseAngle + i * (Math.PI / 4.0D);
+                double ox = Math.cos(outAngle);
+                double oz = Math.sin(outAngle);
+                if (!this.isDangerousDropAhead(ox, oz, SAFE_GOOMBA_DROP_HEIGHT)) {
+                    this.setDeltaMovement(ox * 0.25D, 0.0D, oz * 0.25D);
+                    this.hasImpulse = true;
+                    break;
+                }
+            }
 
             if (this.definition != null && this.definition.sounds != null) {
                 this.playConfiguredSound(this.definition.sounds.stomp, 0.85F, 1.25F);
             }
+        } else if (this.descendingTowerTicks <= 0) {
+            // Fin du délai sans atterrissage : libère proprement pour éviter une boucle infinie de re-saut
+            this.descendingTowerBaseId = -1;
+            this.descentStallTicks = 0;
+            this.descentLastY = Double.NaN;
+            this.assaultBaseId = -1;
+            this.returningToTower = false;
+            this.descendingForRescue = false;
         } else {
             this.setDeltaMovement(vx, descentVy, vz);
             this.hasImpulse = true;
@@ -4118,32 +4092,14 @@ public class GoombaEntity extends HostileMarioEntity {
 
     @Nullable
     private BlockPos findPlatformLedgeAdjacentTo(Vec3 towerTop) {
-        BlockPos feet = this.blockPosition();
-        BlockPos bestPos = null;
-        double bestDistSq = Double.MAX_VALUE;
-        BlockPos topBlock = BlockPos.containing(towerTop);
-        int platformY = feet.getY();
-
-        for (int dx = -3; dx <= 3; dx++) {
-            for (int dz = -3; dz <= 3; dz++) {
-                for (int dy = -2; dy <= 2; dy++) {
-                    BlockPos candidate = new BlockPos(topBlock.getX() + dx, platformY + dy, topBlock.getZ() + dz);
-                    if (this.isWalkableLedge(candidate)) {
-                        double dHoriz = (candidate.getX() + 0.5D - towerTop.x) * (candidate.getX() + 0.5D - towerTop.x)
-                                + (candidate.getZ() + 0.5D - towerTop.z) * (candidate.getZ() + 0.5D - towerTop.z);
-                        if (dHoriz < bestDistSq) {
-                            bestDistSq = dHoriz;
-                            bestPos = candidate;
-                        }
-                    }
-                }
-            }
-        }
-        return bestPos;
+        return GoombaRescueAI.findPlatformLedgeAdjacentTo(this, towerTop);
     }
 
     public boolean hasAlliesAwaitingDescentOnPlatform() {
-        if (!"goomba".equalsIgnoreCase(this.getMobId())) {
+        if (!this.isGoomba()) {
+            return false;
+        }
+        if (this.level() instanceof ServerLevel sl && !GoombaTickCache.hasAnyStranded(sl)) {
             return false;
         }
         GoombaEntity base = this.getTowerBottomGoomba();
@@ -4152,13 +4108,13 @@ public class GoombaEntity extends HostileMarioEntity {
                 GoombaEntity.class,
                 base.getBoundingBox().inflate(36.0D, 36.0D, 36.0D),
                 e -> e != base && e.isAlive() && !e.isCrushed() && !e.isPassenger()
-                        && "goomba".equalsIgnoreCase(e.getMobId())
+                        && e.isGoomba()
                         && (e.descendingTowerTicks > 0 || (e.getY() >= groundY + SAFE_GOOMBA_DROP_HEIGHT && (e.isOnElevatedPlatform() || e.isStrandedAtDangerousHeight())))
         );
         return !perchedAllies.isEmpty();
     }
 
-    private static class PlatformEdge {
+    static class PlatformEdge {
         final BlockPos walkPos;
         final BlockPos dropPos;
         PlatformEdge(BlockPos walkPos, BlockPos dropPos) {
@@ -4168,42 +4124,8 @@ public class GoombaEntity extends HostileMarioEntity {
     }
 
     @Nullable
-    private PlatformEdge findNearestPlatformEdge(BlockPos origin) {
-        PlatformEdge bestEdge = null;
-        double bestDistSq = Double.MAX_VALUE;
-
-        for (int r = 1; r <= 32; r++) {
-            for (int dx = -r; dx <= r; dx++) {
-                for (int dz = -r; dz <= r; dz++) {
-                    if (Math.abs(dx) != r && Math.abs(dz) != r) continue;
-                    BlockPos check = origin.offset(dx, 0, dz);
-                    if (this.level().getBlockState(check).getCollisionShape(this.level(), check).isEmpty()
-                            && this.level().getBlockState(check.below()).getCollisionShape(this.level(), check.below()).isEmpty()) {
-                        BlockPos adjacentWalkable = null;
-                        for (Direction dir : Direction.Plane.HORIZONTAL) {
-                            BlockPos neighbor = check.relative(dir);
-                            BlockPos neighborBelow = neighbor.below();
-                            if (!this.level().getBlockState(neighborBelow).getCollisionShape(this.level(), neighborBelow).isEmpty()
-                                    && this.level().getBlockState(neighbor).getCollisionShape(this.level(), neighbor).isEmpty()) {
-                                adjacentWalkable = neighbor;
-                                break;
-                            }
-                        }
-                        if (adjacentWalkable != null) {
-                            double dSq = origin.distSqr(adjacentWalkable);
-                            if (dSq < bestDistSq) {
-                                bestDistSq = dSq;
-                                bestEdge = new PlatformEdge(adjacentWalkable, check);
-                            }
-                        }
-                    }
-                }
-            }
-            if (bestEdge != null) {
-                return bestEdge;
-            }
-        }
-        return null;
+    PlatformEdge findNearestPlatformEdge(BlockPos origin) {
+        return GoombaRescueAI.findNearestPlatformEdge(this, origin);
     }
 
     /**
@@ -4211,10 +4133,14 @@ public class GoombaEntity extends HostileMarioEntity {
      */
     @Nullable
     public GoombaEntity getIncomingJumper() {
-        if (!"goomba".equalsIgnoreCase(this.getMobId())) {
+        GoombaEntity base = this.getTowerBottomGoomba();
+        if (this.level() instanceof ServerLevel sl) {
+            GoombaEntity cached = GoombaTickCache.getActiveJumper(sl, base.getId());
+            if (cached != null && cached != this) {
+                return cached;
+            }
             return null;
         }
-        GoombaEntity base = this.getTowerBottomGoomba();
         List<GoombaEntity> jumpers = this.level().getEntitiesOfClass(
                 GoombaEntity.class,
                 base.getBoundingBox().inflate(14.0D, 36.0D, 14.0D),
@@ -4281,6 +4207,19 @@ public class GoombaEntity extends HostileMarioEntity {
     @Nullable
     public GoombaEntity getNextAuthorizedClimber() {
         GoombaEntity base = this.getTowerBottomGoomba();
+        if (this.level() instanceof ServerLevel sl) {
+            boolean[] hit = new boolean[1];
+            GoombaEntity cached = GoombaTickCache.getCachedAuthorizedClimber(sl, base.getId(), hit);
+            if (hit[0]) return cached;
+            GoombaEntity computed = computeNextAuthorizedClimber(base);
+            GoombaTickCache.putCachedAuthorizedClimber(sl, base.getId(), computed);
+            return computed;
+        }
+        return computeNextAuthorizedClimber(base);
+    }
+
+    @Nullable
+    private GoombaEntity computeNextAuthorizedClimber(GoombaEntity base) {
         List<GoombaEntity> candidates = this.level().getEntitiesOfClass(
                 GoombaEntity.class,
                 base.getBoundingBox().inflate(16.0D, 24.0D, 16.0D),
@@ -4288,7 +4227,7 @@ public class GoombaEntity extends HostileMarioEntity {
                         && e.isAlive()
                         && !e.isCrushed()
                         && !e.isPassenger()
-                        && "goomba".equalsIgnoreCase(e.getMobId())
+                        && e.isGoomba()
                         && e.stackingTargetId == base.getId()
                         && e.stackAttemptCooldown <= 0
                         && e.onGround()
@@ -4530,14 +4469,21 @@ public class GoombaEntity extends HostileMarioEntity {
         if (this.level() == null) {
             return true;
         }
+        BlockPos curPos = this.blockPosition();
+        if (curPos.equals(this.cachedDangerPos) && (this.tickCount - this.cachedDangerTick) < 10) {
+            return this.cachedDangerResult;
+        }
+        this.cachedDangerPos = curPos.immutable();
+        this.cachedDangerTick = this.tickCount;
 
         double myX = this.getX();
         double myY = this.getY();
         double myZ = this.getZ();
 
-        // 16 directions radiales couvrant 360 degrés (tous les 22.5°)
         int angleSteps = 16;
         double[] radii = new double[]{0.8D, 1.5D, 2.3D, checkRadius};
+        BlockPos.MutableBlockPos probeFeet = new BlockPos.MutableBlockPos();
+        BlockPos.MutableBlockPos probeAux = new BlockPos.MutableBlockPos();
 
         for (int i = 0; i < angleSteps; i++) {
             double angle = (i * 2.0D * Math.PI) / angleSteps;
@@ -4545,65 +4491,50 @@ public class GoombaEntity extends HostileMarioEntity {
             double sin = Math.sin(angle);
 
             for (double r : radii) {
-                double px = myX + cos * r;
-                double pz = myZ + sin * r;
-                BlockPos probeFeet = BlockPos.containing(px, myY - 0.2D, pz);
+                int bx = Mth.floor(myX + cos * r);
+                int by = Mth.floor(myY - 0.2D);
+                int bz = Mth.floor(myZ + sin * r);
+                probeFeet.set(bx, by, bz);
 
-                // 1. Détection de blocs / fluides mortels (Lave, Feu, Cactus, Poudreuse, Magma, etc.)
                 BlockState stateAtFeet = this.level().getBlockState(probeFeet);
-                BlockState stateAbove = this.level().getBlockState(probeFeet.above());
+                BlockState stateAbove = this.level().getBlockState(probeAux.set(bx, by + 1, bz));
                 if (isHazardousBlockOrFluid(stateAtFeet) || isHazardousBlockOrFluid(stateAbove)) {
+                    this.cachedDangerResult = true;
                     return true;
                 }
-
-                // 2. Détection de falaise / vide / chute dangereuse :
-                // Sol au même niveau :
                 if (!stateAtFeet.getCollisionShape(this.level(), probeFeet).isEmpty()) {
                     continue;
                 }
-                // Sol 1 bloc plus bas (marche normale de 1 bloc) :
-                BlockPos drop1 = probeFeet.below();
-                BlockState stateDrop1 = this.level().getBlockState(drop1);
+                probeAux.set(bx, by - 1, bz);
+                BlockState stateDrop1 = this.level().getBlockState(probeAux);
                 if (isHazardousBlockOrFluid(stateDrop1)) {
+                    this.cachedDangerResult = true;
                     return true;
                 }
-                if (!stateDrop1.getCollisionShape(this.level(), drop1).isEmpty()) {
+                if (!stateDrop1.getCollisionShape(this.level(), probeAux).isEmpty()) {
                     continue;
                 }
-                // Sol 2 blocs plus bas (si maxDrop >= 2.0D) :
                 if (maxDrop >= 2.0D) {
-                    BlockPos drop2 = drop1.below();
-                    BlockState stateDrop2 = this.level().getBlockState(drop2);
+                    probeAux.set(bx, by - 2, bz);
+                    BlockState stateDrop2 = this.level().getBlockState(probeAux);
                     if (isHazardousBlockOrFluid(stateDrop2)) {
+                        this.cachedDangerResult = true;
                         return true;
                     }
-                    if (!stateDrop2.getCollisionShape(this.level(), drop2).isEmpty()) {
+                    if (!stateDrop2.getCollisionShape(this.level(), probeAux).isEmpty()) {
                         continue;
                     }
                 }
-
-                // Aucun sol solide praticable dans la tolérance : précipice ou vide dans cet angle de 360° !
+                this.cachedDangerResult = true;
                 return true;
             }
         }
+        this.cachedDangerResult = false;
         return false;
     }
 
     private static boolean isHazardousBlockOrFluid(BlockState state) {
-        if (state == null) return false;
-        if (!state.getFluidState().isEmpty() && state.getFluidState().is(net.minecraft.tags.FluidTags.LAVA)) {
-            return true;
-        }
-        return state.is(net.minecraft.world.level.block.Blocks.LAVA)
-                || state.is(net.minecraft.world.level.block.Blocks.FIRE)
-                || state.is(net.minecraft.world.level.block.Blocks.SOUL_FIRE)
-                || state.is(net.minecraft.world.level.block.Blocks.CAMPFIRE)
-                || state.is(net.minecraft.world.level.block.Blocks.SOUL_CAMPFIRE)
-                || state.is(net.minecraft.world.level.block.Blocks.CACTUS)
-                || state.is(net.minecraft.world.level.block.Blocks.SWEET_BERRY_BUSH)
-                || state.is(net.minecraft.world.level.block.Blocks.POWDER_SNOW)
-                || state.is(net.minecraft.world.level.block.Blocks.MAGMA_BLOCK)
-                || state.is(net.minecraft.world.level.block.Blocks.WITHER_ROSE);
+        return GoombaCombatAI.isHazardousBlockOrFluid(state);
     }
 
     /**
@@ -4717,82 +4648,7 @@ public class GoombaEntity extends HostileMarioEntity {
      */
     @Nullable
     public BlockPos findRescueStagingPosBelow() {
-        BlockPos myPos = this.blockPosition();
-        int myY = myPos.getY();
-        int minY = Math.max(this.level().getMinBuildHeight(), myY - 24);
-
-        // 1. Recherche directe et immédiate au pied du rebord de plateforme le plus proche
-        PlatformEdge edge = this.findNearestPlatformEdge(myPos);
-        if (edge != null) {
-            for (int y = myY - 1; y >= minY; y--) {
-                BlockPos check = new BlockPos(edge.dropPos.getX(), y, edge.dropPos.getZ());
-                BlockState state = this.level().getBlockState(check);
-                if (!state.getCollisionShape(this.level(), check).isEmpty()) {
-                    BlockPos standPos = check.above();
-                    if (myY - standPos.getY() >= SAFE_GOOMBA_DROP_HEIGHT && this.isWalkableSpace(standPos) && this.hasVerticalClearance(standPos, myY + 2)) {
-                        return standPos;
-                    }
-                    break;
-                }
-            }
-        }
-
-        // 2. Scan élargi en anneaux concentriques jusqu'à 24 blocs de rayon
-        BlockPos bestSpot = null;
-        double bestDistSq = Double.MAX_VALUE;
-
-        for (int r = 1; r <= 24; r++) {
-            for (int dx = -r; dx <= r; dx++) {
-                for (int dz = -r; dz <= r; dz++) {
-                    if (Math.abs(dx) != r && Math.abs(dz) != r) {
-                        continue;
-                    }
-                    int colX = myPos.getX() + dx;
-                    int colZ = myPos.getZ() + dz;
-
-                    for (int y = myY - 1; y >= minY; y--) {
-                        BlockPos check = new BlockPos(colX, y, colZ);
-                        BlockState state = this.level().getBlockState(check);
-                        if (!state.getCollisionShape(this.level(), check).isEmpty()) {
-                            BlockPos standPos = check.above();
-                            if (myY - standPos.getY() >= SAFE_GOOMBA_DROP_HEIGHT && this.isWalkableSpace(standPos)) {
-                                if (!this.hasVerticalClearance(standPos, myY + 2)) {
-                                    break;
-                                }
-
-                                boolean atCliffBorder = false;
-                                for (int nx = -1; nx <= 1 && !atCliffBorder; nx++) {
-                                    for (int nz = -1; nz <= 1 && !atCliffBorder; nz++) {
-                                        if (nx == 0 && nz == 0) continue;
-                                        for (int wy = Math.max(standPos.getY() + 1, myY - 3); wy <= myY; wy++) {
-                                            BlockPos wallCheck = new BlockPos(standPos.getX() + nx, wy, standPos.getZ() + nz);
-                                            if (!this.level().getBlockState(wallCheck).getCollisionShape(this.level(), wallCheck).isEmpty()) {
-                                                atCliffBorder = true;
-                                                break;
-                                            }
-                                        }
-                                    }
-                                }
-                                if (!atCliffBorder) {
-                                    break;
-                                }
-
-                                double distSq = (dx * dx) + (dz * dz);
-                                if (distSq < bestDistSq) {
-                                    bestDistSq = distSq;
-                                    bestSpot = standPos;
-                                }
-                            }
-                            break;
-                        }
-                    }
-                }
-            }
-            if (bestSpot != null && bestDistSq <= 4.0D) {
-                return bestSpot;
-            }
-        }
-        return bestSpot;
+        return GoombaRescueAI.findRescueStagingPosBelow(this);
     }
 
     /**
@@ -5296,11 +5152,10 @@ public class GoombaEntity extends HostileMarioEntity {
             GoombaEntity nextAuthorized = allyBase.getNextAuthorizedClimber();
             boolean isNext = (nextAuthorized == null || nextAuthorized == this);
 
-            // Si ce Goomba est le prochain à monter, il se positionne tout près de la base (1.0 bloc)
-            // pour bondir instantanément dès l'autorisation !
-            // Sinon, il attend sur son emplacement circulaire (rayon 2.2 blocs) en respectant les hitboxes des autres
-            double targetDist = isNext ? 1.0D : 2.2D;
-            double slotAngle = (Math.abs(this.getId()) % 8) * (Math.PI / 4.0D);
+            // Sinon, il attend sur un des 16 emplacements répartis sur 2 anneaux (2.0 / 3.2 blocs)
+            int slotIdx = Math.abs(this.getId()) % 16;
+            double targetDist = isNext ? 1.0D : (slotIdx < 8 ? 2.0D : 3.2D);
+            double slotAngle = (slotIdx % 8) * (Math.PI / 4.0D) + (slotIdx >= 8 ? Math.PI / 8.0D : 0.0D);
             double waitX = allyBase.getX() + Math.cos(slotAngle) * targetDist;
             double waitZ = allyBase.getZ() + Math.sin(slotAngle) * targetDist;
             double distSqToWait = this.distanceToSqr(waitX, this.getY(), waitZ);
@@ -5323,9 +5178,11 @@ public class GoombaEntity extends HostileMarioEntity {
                 }
                 return true;
             } else {
-                if (distSqToWait > 0.6D) {
-                    double speedMod = this.getNavigationSpeedModifier(this.getTargetWalkSpeed());
-                    this.getNavigation().moveTo(waitX, this.getY(), waitZ, speedMod);
+                if (distSqToWait > 1.0D) {
+                    if (this.getNavigation().isDone() || ((this.tickCount + this.getId()) & 7) == 0) {
+                        double speedMod = this.getNavigationSpeedModifier(this.getTargetWalkSpeed());
+                        this.moveGoombaNavigationTo(waitX, this.getY(), waitZ, speedMod);
+                    }
                 } else {
                     this.getNavigation().stop();
                     this.setDeltaMovement(0.0D, this.getDeltaMovement().y, 0.0D);
@@ -5368,11 +5225,10 @@ public class GoombaEntity extends HostileMarioEntity {
         GoombaEntity nextAuthorized = allyBase.getNextAuthorizedClimber();
         boolean isNext = (nextAuthorized == null || nextAuthorized == this);
 
-        // Si ce Goomba est le prochain à monter, il se positionne tout près de la base (1.0 bloc)
-        // pour bondir instantanément dès l'autorisation !
-        // Sinon, il attend sur son emplacement circulaire (rayon 2.2 blocs) en respectant les hitboxes des autres
-        double targetDist = isNext ? 1.0D : 2.2D;
-        double slotAngle = (Math.abs(this.getId()) % 8) * (Math.PI / 4.0D);
+        // Sinon, il attend sur un des 16 emplacements répartis sur 2 anneaux (2.0 / 3.2 blocs)
+        int slotIdx = Math.abs(this.getId()) % 16;
+        double targetDist = isNext ? 1.0D : (slotIdx < 8 ? 2.0D : 3.2D);
+        double slotAngle = (slotIdx % 8) * (Math.PI / 4.0D) + (slotIdx >= 8 ? Math.PI / 8.0D : 0.0D);
         double waitX = allyBase.getX() + Math.cos(slotAngle) * targetDist;
         double waitZ = allyBase.getZ() + Math.sin(slotAngle) * targetDist;
         double distSqToWait = this.distanceToSqr(waitX, this.getY(), waitZ);
@@ -5396,11 +5252,13 @@ public class GoombaEntity extends HostileMarioEntity {
             }
             return true;
         } else {
-            if (distSqToWait > 0.6D) {
-                double speedMod = (this.getTarget() != null || this.entityData.get(DATA_IS_CHASING))
-                        ? this.getNavigationSpeedModifier(this.getTargetRunSpeed())
-                        : this.getNavigationSpeedModifier(this.getTargetWalkSpeed());
-                this.getNavigation().moveTo(waitX, this.getY(), waitZ, speedMod);
+            if (distSqToWait > 1.0D) {
+                if (this.getNavigation().isDone() || ((this.tickCount + this.getId()) & 7) == 0) {
+                    double speedMod = (this.getTarget() != null || this.entityData.get(DATA_IS_CHASING))
+                            ? this.getNavigationSpeedModifier(this.getTargetRunSpeed())
+                            : this.getNavigationSpeedModifier(this.getTargetWalkSpeed());
+                    this.moveGoombaNavigationTo(waitX, this.getY(), waitZ, speedMod);
+                }
             } else {
                 this.getNavigation().stop();
                 this.setDeltaMovement(0.0D, this.getDeltaMovement().y, 0.0D);
@@ -5419,12 +5277,21 @@ public class GoombaEntity extends HostileMarioEntity {
      * - Anticipe le déplacement de la cible au sol et encercle en tenaille.
      * - Saut de déblocage automatique en cas d'obstacle / blocage horizontal.
      */
-    private void moveGoombaNavigationTo(double targetX, double targetY, double targetZ, double speed) {
+    void moveGoombaNavigationTo(double targetX, double targetY, double targetZ, double speed) {
         var followAttr = this.getAttribute(Attributes.FOLLOW_RANGE);
-        if (followAttr != null && followAttr.getBaseValue() < 64.0D) {
-            followAttr.setBaseValue(64.0D);
+        if (followAttr != null) {
+            double dxF = targetX - this.getX();
+            double dzF = targetZ - this.getZ();
+            double desiredFollow = Mth.clamp(Math.sqrt(dxF * dxF + dzF * dzF) + 12.0D, 24.0D, 64.0D);
+            if (Math.abs(followAttr.getBaseValue() - desiredFollow) > 4.0D) {
+                followAttr.setBaseValue(desiredFollow);
+            }
         }
-        if (!this.getNavigation().moveTo(targetX, targetY, targetZ, speed)) {
+        BlockPos goal = BlockPos.containing(targetX,targetY,targetZ);
+        if (brain.waiting(tickCount,goal)) return;
+        boolean found = this.getNavigation().moveTo(targetX, targetY, targetZ, speed);
+        brain.remember(tickCount,goal,found);
+        if (!found) {
             double dx = targetX - this.getX();
             double dz = targetZ - this.getZ();
             double horizDist = Math.sqrt(dx * dx + dz * dz);
@@ -5441,90 +5308,7 @@ public class GoombaEntity extends HostileMarioEntity {
      * puis, si celui-ci frôle un coin de cavité, glisse le long de l'axe sûr / direction tangente.
      */
     private void steerAroundDropToward(double targetX, double targetY, double targetZ, double speedMod, double toX, double toZ) {
-        if (!this.getNavigation().isInProgress() || this.getNavigation().isDone() || this.tickCount % 30 == 0) {
-            this.moveGoombaNavigationTo(targetX, targetY, targetZ, speedMod);
-        }
-
-        double nodeDx = 0.0D;
-        double nodeDz = 0.0D;
-        boolean hasNodeDir = false;
-
-        net.minecraft.world.level.pathfinder.Path path = this.getNavigation().getPath();
-        if (path != null && !this.getNavigation().isDone()) {
-            Vec3 nextPos = path.getNextEntityPos(this);
-            if (this.distanceToSqr(nextPos.x, this.getY(), nextPos.z) < 0.30D
-                    && path.getNextNodeIndex() + 1 < path.getNodeCount()) {
-                path.advance();
-                nextPos = path.getNextEntityPos(this);
-            }
-            nodeDx = nextPos.x - this.getX();
-            nodeDz = nextPos.z - this.getZ();
-            hasNodeDir = (nodeDx * nodeDx + nodeDz * nodeDz) > 0.001D;
-            if (hasNodeDir && !this.isDangerousDropAhead(nodeDx, nodeDz, SAFE_GOOMBA_DROP_HEIGHT)) {
-                this.getMoveControl().setWantedPosition(nextPos.x, nextPos.y, nextPos.z, speedMod);
-                return;
-            }
-        }
-
-        double safeX = 0.0D;
-        double safeZ = 0.0D;
-        boolean foundSafe = false;
-
-        if (hasNodeDir) {
-            double[][] orthCandidates = Math.abs(nodeDx) >= Math.abs(nodeDz)
-                    ? new double[][]{{Math.signum(nodeDx), 0.0D}, {0.0D, Math.signum(nodeDz)}}
-                    : new double[][]{{0.0D, Math.signum(nodeDz)}, {Math.signum(nodeDx), 0.0D}};
-            for (double[] cand : orthCandidates) {
-                if ((cand[0] != 0.0D || cand[1] != 0.0D)
-                        && !this.isDangerousDropAhead(cand[0], cand[1], SAFE_GOOMBA_DROP_HEIGHT)) {
-                    safeX = cand[0];
-                    safeZ = cand[1];
-                    foundSafe = true;
-                    break;
-                }
-            }
-        }
-
-        if (!foundSafe) {
-            double wantX = hasNodeDir ? nodeDx : toX;
-            double wantZ = hasNodeDir ? nodeDz : toZ;
-            if ((wantX * wantX + wantZ * wantZ) < 1.0E-6D) {
-                this.getNavigation().stop();
-                return;
-            }
-            double baseAngle = Math.atan2(wantZ, wantX);
-            for (double deg : new double[]{35.0D, -35.0D, 65.0D, -65.0D, 90.0D, -90.0D, 120.0D, -120.0D, 150.0D, -150.0D}) {
-                double angle = baseAngle + Math.toRadians(deg);
-                double dirX = Math.cos(angle);
-                double dirZ = Math.sin(angle);
-                if (!this.isDangerousDropAhead(dirX, dirZ, SAFE_GOOMBA_DROP_HEIGHT)) {
-                    safeX = dirX;
-                    safeZ = dirZ;
-                    foundSafe = true;
-                    break;
-                }
-            }
-        }
-
-        if (foundSafe) {
-            this.getMoveControl().setWantedPosition(
-                    this.getX() + safeX * 1.8D,
-                    this.getY(),
-                    this.getZ() + safeZ * 1.8D,
-                    speedMod
-            );
-            float moveYaw = (float) (Math.atan2(safeZ, safeX) * (180.0D / Math.PI)) - 90.0F;
-            this.setYRot(moveYaw);
-            this.yBodyRot = moveYaw;
-            this.yHeadRot = moveYaw;
-            if (this.onGround()) {
-                this.setDeltaMovement(safeX * 0.14D, this.getDeltaMovement().y, safeZ * 0.14D);
-            }
-            return;
-        }
-
-        this.getNavigation().stop();
-        this.setDeltaMovement(0.0D, this.getDeltaMovement().y, 0.0D);
+        GoombaCombatAI.steerAroundDropToward(this, targetX, targetY, targetZ, speedMod, toX, toZ);
     }
 
     private void tickGoombaTacticalPursuit(LivingEntity target) {
@@ -5561,9 +5345,15 @@ public class GoombaEntity extends HostileMarioEntity {
             return;
         }
 
+        if (brain.regrouping(tickCount) && !isInGoombaTower() && dist > 3 && heightDiff < 1.85D && ledgeAssaultTicks == 0 && onGround()) {
+            getNavigation().stop();
+            getLookControl().setLookAt(target,45,45);
+            return;
+        }
+
         // 1. Assaut direct sur le perchoir ou cible à une hauteur accessible (-3.25 à +1.85 blocs) :
         // Autorise la descente des marches de 1 à 3 blocs et contourne les cavités profondes !
-        if (this.ledgeAssaultTicks > 0 || (heightDiff > -SAFE_GOOMBA_DROP_HEIGHT && heightDiff < 1.85D)) {
+        if (this.ledgeAssaultTicks > 0 || (dist <= 6.0D && heightDiff < 1.85D)) {
             double toX = target.getX() - this.getX();
             double toZ = target.getZ() - this.getZ();
             if (this.isDangerousDropAhead(toX, toZ, SAFE_GOOMBA_DROP_HEIGHT) || this.isAtBrinkOfCliffToward(target)) {
@@ -5618,8 +5408,11 @@ public class GoombaEntity extends HostileMarioEntity {
                 this.getNavigation().stop();
                 this.setDeltaMovement(0.0D, this.getDeltaMovement().y, 0.0D);
                 // Si la tour porte déjà des Goombas, on la verrouille au centre exact du staging pos pour garantir une colonne parfaitement verticale
-                if (this.isVehicle() && distSqToStaging > 0.02D) {
-                    this.setPos(stagingX, this.getY(), stagingZ);
+                if (this.isVehicle() && distSqToStaging > 0.02D && Math.abs(stagingY - this.getY()) < 0.25D) {
+                    net.minecraft.world.phys.AABB snapped = this.getBoundingBox().move(stagingX - this.getX(), 0.0D, stagingZ - this.getZ()).deflate(1.0E-5D);
+                    if (this.level().noCollision(this, snapped)) {
+                        this.setPos(stagingX, this.getY(), stagingZ);
+                    }
                 }
                 double dx = target.getX() - this.getX();
                 double dz = target.getZ() - this.getZ();
@@ -5636,12 +5429,6 @@ public class GoombaEntity extends HostileMarioEntity {
         double toGroundZ = target.getZ() - this.getZ();
         if (this.isDangerousDropAhead(toGroundX, toGroundZ, SAFE_GOOMBA_DROP_HEIGHT)) {
             this.steerAroundDropToward(target.getX(), target.getY(), target.getZ(), runSpeed, toGroundX, toGroundZ);
-            return;
-        }
-
-        if (dist <= 6.0D) {
-            this.getMoveControl().setWantedPosition(target.getX(), target.getY(), target.getZ(), runSpeed);
-            this.getLookControl().setLookAt(target, 45.0F, 45.0F);
             return;
         }
 
@@ -5665,32 +5452,12 @@ public class GoombaEntity extends HostileMarioEntity {
         double interceptX = targetBasePos.x + targetVel.x * leadFactor;
         double interceptZ = targetBasePos.z + targetVel.z * leadFactor;
 
-        // Répartition en tenaille (flanking) uniquement avec les alliés au même niveau
-        List<GoombaEntity> attackers = this.level().getEntitiesOfClass(
-                GoombaEntity.class,
-                target.getBoundingBox().inflate(12.0D),
-                e -> e.isAlive()
-                        && !e.isCrushed()
-                        && !e.isPassenger()
-                        && "goomba".equalsIgnoreCase(e.getMobId())
-                        && e.getTarget() == target
-                        && Math.abs(e.getY() - this.getY()) <= 1.5D
-        );
-
-        if (attackers.size() > 1) {
-            attackers.sort(Comparator.comparingInt(Entity::getId));
-            int myIndex = attackers.indexOf(this);
-            if (myIndex >= 0) {
-                double baseAngle = Math.atan2(this.getZ() - target.getZ(), this.getX() - target.getX());
-                double spreadOffset = ((myIndex - (attackers.size() - 1) * 0.5D) / attackers.size()) * (Math.PI * 0.65D);
-                double flankRadius = Math.min(2.2D, dist * 0.32D);
-                interceptX += Math.cos(baseAngle + spreadOffset) * flankRadius;
-                interceptZ += Math.sin(baseAngle + spreadOffset) * flankRadius;
-            }
-        }
+        Vec3 intercept = GoombaPackAI.intercept(this,target,new Vec3(interceptX,targetBasePos.y,interceptZ),dist);
+        interceptX = intercept.x;
+        interceptZ = intercept.z;
 
         BlockPos checkGround = BlockPos.containing(interceptX, targetBasePos.y - 0.5D, interceptZ);
-        if (this.level().getBlockState(checkGround).isAir()) {
+        if (!isWalkableSpace(checkGround.above())) {
             this.moveGoombaNavigationTo(targetBasePos.x, targetBasePos.y, targetBasePos.z, runSpeed);
         } else {
             this.moveGoombaNavigationTo(interceptX, targetBasePos.y, interceptZ, runSpeed);
@@ -5701,7 +5468,7 @@ public class GoombaEntity extends HostileMarioEntity {
     public void travel(Vec3 travelVector) {
         if (!this.level().isClientSide() && "goomba".equalsIgnoreCase(this.getMobId())
                 && this.onGround() && !this.isPassenger()
-                && this.stackJumpTicks <= 0 && this.dismountHopTicks <= 0) {
+                && this.stackJumpTicks <= 0 && this.dismountHopTicks <= 0 && this.descendingTowerTicks <= 0) {
             Vec3 vel = this.getDeltaMovement();
             double headingRad = Math.toRadians(this.getYRot());
             double moveDirX = Math.cos(headingRad) * travelVector.x - Math.sin(headingRad) * travelVector.z;
@@ -5801,18 +5568,24 @@ public class GoombaEntity extends HostileMarioEntity {
             }
         }
 
-        // C. Cible à portée de vue directe / proximité immédiate pour ce Goomba
-        if (spottedTarget == null) {
-            List<LivingEntity> nearbyTargets = this.level().getEntitiesOfClass(
-                    LivingEntity.class,
-                    this.getBoundingBox().inflate(18.0D, 12.0D, 18.0D),
-                    e -> this.isValidAttackTarget(e) && this.distanceToSqr(e) <= 324.0D
-            );
-            if (!nearbyTargets.isEmpty()) {
-                LivingEntity candidate = this.nearestEntity(nearbyTargets);
-                if (this.hasLineOfSight(candidate) && (this.entityData.get(DATA_IS_CHASING) || this.distanceToSqr(candidate) <= 64.0D)) {
-                    spottedTarget = candidate;
+        // C. Cible à portée de vue directe / proximité immédiate (échelonnée au repos)
+        if (spottedTarget == null && ((this.tickCount + this.getId()) & 3) == 0) {
+            net.minecraft.world.phys.AABB watchBox = this.getBoundingBox().inflate(18.0D, 12.0D, 18.0D);
+            List<LivingEntity> pool = this.level() instanceof ServerLevel sl
+                    ? GoombaTickCache.getNonGoombaLiving(sl, watchBox)
+                    : this.level().getEntitiesOfClass(LivingEntity.class, watchBox, e -> this.isValidAttackTarget(e));
+            LivingEntity candidate = null;
+            double bestDistSq = 324.0D;
+            for (LivingEntity e : pool) {
+                double dSq = this.distanceToSqr(e);
+                if (dSq <= bestDistSq && this.isValidAttackTarget(e)) {
+                    bestDistSq = dSq;
+                    candidate = e;
                 }
+            }
+            if (candidate != null && this.hasLineOfSight(candidate)
+                    && (this.entityData.get(DATA_IS_CHASING) || bestDistSq <= 64.0D)) {
+                spottedTarget = candidate;
             }
         }
 

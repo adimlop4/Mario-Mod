@@ -159,8 +159,13 @@ public final class PortablePiranhaRenderer {
         poseStack.pushPose();
         try {
             // L'avant-bras du joueur est déjà orienté à 90° vers l'avant par HumanoidModelMixin :
-            // après XP(-90) * YP(180) d'ItemInHandLayer, (-0.5, -0.05, -0.5) pose le fond du pot sur le poing droit devant.
             poseStack.translate(-0.5F, -0.05F, -0.5F);
+            PiranhaPlantEntity.EvolutionType heldEvo = PottedPiranhaItem.getEvolutionType(stack);
+            if (heldEvo == PiranhaPlantEntity.EvolutionType.BIG) {
+                poseStack.translate(0.5F, 0.0F, 0.5F);
+                poseStack.scale(0.65F, 0.65F, 0.65F);
+                poseStack.translate(-0.5F, 0.0F, -0.5F);
+            }
             renderPotAndPlant(
                     holder,
                     isOffhand,
@@ -192,6 +197,9 @@ public final class PortablePiranhaRenderer {
                 poseStack.scale(0.45F, 0.45F, 0.45F);
             } else if (displayContext == ItemDisplayContext.GROUND) {
                 poseStack.scale(0.55F, 0.55F, 0.55F);
+            }
+            if (PottedPiranhaItem.getEvolutionType(stack) == PiranhaPlantEntity.EvolutionType.BIG) {
+                poseStack.scale(0.65F, 0.65F, 0.65F);
             }
             poseStack.translate(-0.5F, -0.5F, -0.5F);
             renderPotAndPlant(
@@ -241,7 +249,9 @@ public final class PortablePiranhaRenderer {
             proxy.setEvolutionType(evo);
             proxy.applyEvolutionStats(false);
         }
-        proxy.setMobScale(evo == PiranhaPlantEntity.EvolutionType.BIG ? 2.0F : 1.0F);
+        // setMobScale recalcule la boîte de collision et les attributs du proxy.
+        float scale = evo == PiranhaPlantEntity.EvolutionType.BIG ? 2.0F : 1.0F;
+        if (proxy.getMobScale() != scale) proxy.setMobScale(scale);
         proxy.setTamed(true);
         proxy.setPlantedInPot(true);
         proxy.setPiranhaState(PiranhaPlantEntity.STATE_IDLE);
@@ -256,13 +266,13 @@ public final class PortablePiranhaRenderer {
                 float holderYaw = Mth.rotLerp(partialTicks, holder.yBodyRotO, holder.yBodyRot);
                 float relYaw = synced.hasTarget ? Mth.wrapDegrees(synced.targetYaw - holderYaw) : 0.0F;
                 float targetBodyYaw = 180.0F + relYaw;
-                proxy.yBodyRot = targetBodyYaw;
-                proxy.yBodyRotO = targetBodyYaw;
-                proxy.yHeadRot = targetBodyYaw;
-                proxy.yHeadRotO = targetBodyYaw;
-                proxy.setYRot(targetBodyYaw);
-                proxy.setXRot(synced.hasTarget ? synced.targetPitch : 0.0F);
+                proxy.yBodyRotO = proxy.yBodyRot;
+                proxy.yHeadRotO = proxy.yHeadRot;
+                proxy.yBodyRot = Mth.rotLerp(0.35F, proxy.yBodyRot, targetBodyYaw);
+                proxy.yHeadRot = proxy.yBodyRot;
+                proxy.setYRot(proxy.yBodyRot);
                 proxy.xRotO = proxy.getXRot();
+                proxy.setXRot(Mth.lerp(0.35F, proxy.getXRot(), synced.hasTarget ? synced.targetPitch : 0.0F));
 
                 if (synced.lastTriggeredBiteSeq != synced.biteSeq) {
                     synced.lastTriggeredBiteSeq = synced.biteSeq;

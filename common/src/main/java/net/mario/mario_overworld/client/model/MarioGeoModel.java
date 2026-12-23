@@ -11,14 +11,12 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
-import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.phys.Vec3;
 import software.bernie.geckolib.animatable.GeoEntity;
 import software.bernie.geckolib.core.animatable.model.CoreGeoBone;
 import software.bernie.geckolib.core.animation.AnimationState;
 import software.bernie.geckolib.model.DefaultedEntityGeoModel;
 
-import java.util.List;
 
 /**
  * Modèle GeckoLib enrichi pour les entités Mario (Goomba, etc.).
@@ -30,12 +28,15 @@ import java.util.List;
 public class MarioGeoModel<T extends LivingEntity & GeoEntity> extends DefaultedEntityGeoModel<T> {
     private static final float DEG_TO_RAD = (float) (Math.PI / 180.0D);
 
+    private boolean turnsHeadConfigured = false;
+
     public MarioGeoModel(ResourceLocation assetSubpath) {
         super(assetSubpath, false);
     }
 
     public MarioGeoModel(ResourceLocation assetSubpath, boolean turnsHead) {
-        super(assetSubpath, turnsHead);
+        super(assetSubpath, false);
+        this.turnsHeadConfigured = turnsHead;
     }
 
     @Override
@@ -53,7 +54,20 @@ public class MarioGeoModel<T extends LivingEntity & GeoEntity> extends Defaulted
     public void setCustomAnimations(T animatable, long instanceId, AnimationState<T> animationState) {
         super.setCustomAnimations(animatable, instanceId, animationState);
 
-        if (animatable instanceof DataDrivenMarioEntity marioMob && "goomba".equalsIgnoreCase(marioMob.getMobId())) {
+        if (this.turnsHeadConfigured
+                && !net.mario.mario_overworld.util.MarioFreezeManager.isFrozen(animatable)
+                && !(animatable instanceof DataDrivenMarioEntity dm && dm.isInShell())) {
+            CoreGeoBone head = getAnimationProcessor().getBone("head");
+            if (head != null) {
+                var entityData = animationState.getData(software.bernie.geckolib.constant.DataTickets.ENTITY_MODEL_DATA);
+                if (entityData != null) {
+                    head.setRotX(head.getRotX() + entityData.headPitch() * DEG_TO_RAD);
+                    head.setRotY(head.getRotY() + entityData.netHeadYaw() * DEG_TO_RAD);
+                }
+            }
+        }
+
+        if (animatable instanceof DataDrivenMarioEntity marioMob && marioMob.isGoomba()) {
             this.applyGoombaGazeAndHeadTracking(marioMob, animationState.getPartialTick());
         } else if (animatable instanceof PiranhaPlantEntity piranha) {
             this.applyPiranhaPlantStatePose(piranha, animationState.getPartialTick());
@@ -107,10 +121,19 @@ public class MarioGeoModel<T extends LivingEntity & GeoEntity> extends Defaulted
         }
     }
 
+    private static float poseDelta(DataDrivenMarioEntity mob, float partialTick) {
+        double now = (double) mob.tickCount + partialTick;
+        double elapsed = now - mob.clientLastPoseTime;
+        mob.clientLastPoseTime = now;
+        if (Minecraft.getInstance().isPaused() || net.mario.mario_overworld.util.MarioFreezeManager.isFrozen(mob)) {
+            return 0.0F;
+        }
+        return (float) Math.max(0.0D, elapsed);
+    }
+
     private void applyPiranhaPlantStatePose(PiranhaPlantEntity piranha, float partialTick) {
         CoreGeoBone body = getAnimationProcessor().getBone("body");
         CoreGeoBone torso = getAnimationProcessor().getBone("torso");
-        CoreGeoBone torso2 = getAnimationProcessor().getBone("torso2");
         CoreGeoBone torso3 = getAnimationProcessor().getBone("torso3");
         CoreGeoBone torso4 = getAnimationProcessor().getBone("torso4");
         CoreGeoBone head = getAnimationProcessor().getBone("head");
@@ -132,30 +155,30 @@ public class MarioGeoModel<T extends LivingEntity & GeoEntity> extends Defaulted
             torso4.setScaleZ(1.0F);
         }
 
-        if (state == PiranhaPlantEntity.STATE_HIDDEN) {
-            if (body != null) {
-                body.setPosY(-18.0F);
-                body.setScaleY(0.15F);
-            }
-            if (head != null) {
-                head.setScaleX(0.45F);
-                head.setScaleY(0.45F);
-                head.setScaleZ(0.45F);
-            }
-            return;
-        }
-
+        boolean hidden = state == PiranhaPlantEntity.STATE_HIDDEN;
+        if (piranha.clientLastPoseTime < 0) piranha.clientRetraction = hidden ? 1F : 0F;
+        float dt = Math.min(1.5F, poseDelta(piranha, partialTick));
+        float t = Mth.clamp(piranha.clientRetraction + (hidden ? dt : -dt) / 5F, 0F, 1F);
+        piranha.clientRetraction = t;
+        float folded = t * t * (3F - 2F * t);
+        boolean inPot = piranha.isPlantedInPot();
         if (body != null) {
-            body.setPosY(0.0F);
-            body.setScaleY(1.0F);
+            body.setPosY((inPot ? -6.0F : -18.0F) * folded);
+            body.setScaleY(1F - (inPot ? 0.90F : 0.85F) * folded);
         }
         if (head != null) {
-            head.setScaleX(1.0F);
-            head.setScaleY(1.0F);
-            head.setScaleZ(1.0F);
+            float scale = 1F - (inPot ? 0.72F : 0.55F) * folded;
+            head.setScaleX(scale);
+            head.setScaleY(scale);
+            head.setScaleZ(scale);
+            if (!hidden && t <= 0.01F && Math.abs(piranha.getXRot()) > 0.5F) {
+                head.setRotX(head.getRotX() + Mth.clamp(piranha.getXRot(), -35.0F, 35.0F) * DEG_TO_RAD * 0.55F);
+            }
         }
+        if (hidden || t > 0) return;
 
-        if (state == PiranhaPlantEntity.STATE_SINGING) {
+        boolean frozen = net.mario.mario_overworld.util.MarioFreezeManager.isFrozen(piranha);
+        if (state == PiranhaPlantEntity.STATE_SINGING && !frozen) {
             float beat = Mth.sin(ageInTicks * 0.45F);
             float sway = Mth.cos(ageInTicks * 0.225F);
             if (body != null) {
@@ -180,22 +203,29 @@ public class MarioGeoModel<T extends LivingEntity & GeoEntity> extends Defaulted
         }
 
         int inhaleTicks = piranha.getInhaleTicks();
-        if (inhaleTicks > 0) {
-            float progress = 1.0F - Mth.clamp(inhaleTicks / (float) PiranhaPlantEntity.PUTRID_INHALE_DURATION_TICKS, 0.0F, 1.0F);
-            float swell = 1.0F + 0.24F * progress;
+        float targetSwell = inhaleTicks > 0
+                ? (1.0F - Mth.clamp((inhaleTicks - partialTick) / PiranhaPlantEntity.PUTRID_INHALE_DURATION_TICKS, 0.0F, 1.0F))
+                : 0.0F;
+        if (!frozen && dt > 0.0F) {
+            float swellLerp = 1.0F - (float) Math.exp(-(targetSwell > piranha.clientInhaleSwell ? 0.9F : 0.45F) * dt);
+            piranha.clientInhaleSwell = Mth.lerp(swellLerp, piranha.clientInhaleSwell, targetSwell);
+        }
+        float swellProgress = piranha.clientInhaleSwell;
+        if (swellProgress > 0.01F) {
+            float swell = 1.0F + 0.24F * swellProgress;
             if (torso4 != null) {
                 torso4.setScaleX(swell);
                 torso4.setScaleZ(swell);
             }
             if (head != null) {
-                head.setScaleX(1.0F + 0.14F * progress);
-                head.setScaleZ(1.0F + 0.14F * progress);
-                head.setRotX(head.getRotX() + (22.0F * DEG_TO_RAD) * progress);
+                head.setScaleX(1.0F + 0.14F * swellProgress);
+                head.setScaleZ(1.0F + 0.14F * swellProgress);
+                head.setRotX(head.getRotX() + (22.0F * DEG_TO_RAD) * swellProgress);
             }
             if (jaw != null) {
-                jaw.setRotX(jaw.getRotX() - (22.0F * DEG_TO_RAD) * progress);
+                jaw.setRotX(jaw.getRotX() - (22.0F * DEG_TO_RAD) * swellProgress);
             }
-            return;
+            if (inhaleTicks > 0) return;
         }
 
         if (piranha.getEvolutionType() == PiranhaPlantEntity.EvolutionType.PTOOIE && piranha.hasSpikeBall()) {
@@ -218,14 +248,12 @@ public class MarioGeoModel<T extends LivingEntity & GeoEntity> extends Defaulted
      */
     private void applyGoombaGazeAndHeadTracking(DataDrivenMarioEntity marioMob, float partialTick) {
         CoreGeoBone head = getAnimationProcessor().getBone("head");
-        CoreGeoBone torso = getAnimationProcessor().getBone("torso");
         CoreGeoBone body = getAnimationProcessor().getBone("body");
         CoreGeoBone pupilLeft = getAnimationProcessor().getBone("pupil_left");
         CoreGeoBone pupilRight = getAnimationProcessor().getBone("pupil_right");
         CoreGeoBone eyelidLeft = getAnimationProcessor().getBone("eyelid_left");
         CoreGeoBone eyelidRight = getAnimationProcessor().getBone("eyelid_right");
-        CoreGeoBone footRight = getAnimationProcessor().getBone("foot_right");
-        CoreGeoBone footLeft = getAnimationProcessor().getBone("foot_left");
+        float dt = Math.min(1.5F, poseDelta(marioMob, partialTick));
 
         if (!marioMob.isAlive() || marioMob.isCrushed()) {
             marioMob.clientGazePupilX = 0.0F;
@@ -247,52 +275,63 @@ public class MarioGeoModel<T extends LivingEntity & GeoEntity> extends Defaulted
 
         int goombaState = marioMob.getGoombaState();
         float ageInTicks = marioMob.tickCount + partialTick;
-        if (goombaState == DataDrivenMarioEntity.GOOMBA_STATE_SLEEPING) {
-            if (eyelidLeft != null) {
-                eyelidLeft.setPosZ(-1.0F);
-            }
-            if (eyelidRight != null) {
-                eyelidRight.setPosZ(-1.0F);
+        boolean frozen = net.mario.mario_overworld.util.MarioFreezeManager.isFrozen(marioMob);
+        if (!frozen && dt > 0.0F) {
+            float stateLerp = 1.0F - (float) Math.exp(-0.55F * dt);
+            marioMob.clientSleepBlend = Mth.lerp(stateLerp, marioMob.clientSleepBlend, goombaState == DataDrivenMarioEntity.GOOMBA_STATE_SLEEPING ? 1.0F : 0.0F);
+            marioMob.clientFaceplantBlend = Mth.lerp(stateLerp, marioMob.clientFaceplantBlend, goombaState == DataDrivenMarioEntity.GOOMBA_STATE_FACEPLANT ? 1.0F : 0.0F);
+            marioMob.clientStunnedBlend = Mth.lerp(stateLerp, marioMob.clientStunnedBlend, goombaState == DataDrivenMarioEntity.GOOMBA_STATE_STUNNED ? 1.0F : 0.0F);
+        }
+        if (marioMob.clientSleepBlend > 0.02F) {
+            float sb = marioMob.clientSleepBlend;
+            if (goombaState == DataDrivenMarioEntity.GOOMBA_STATE_SLEEPING) {
+                if (eyelidLeft != null) eyelidLeft.setPosZ(-1.0F);
+                if (eyelidRight != null) eyelidRight.setPosZ(-1.0F);
             }
             if (head != null) {
-                float sleepBob = Mth.sin(ageInTicks * 0.08F) * (3.0F * DEG_TO_RAD);
-                head.setRotX(head.getRotX() - (14.0F * DEG_TO_RAD) + sleepBob);
+                float sleepBob = frozen ? 0.0F : Mth.sin(ageInTicks * 0.08F) * (3.0F * DEG_TO_RAD);
+                head.setRotX(head.getRotX() + ((-14.0F * DEG_TO_RAD) + sleepBob) * sb);
             }
-            return;
+            if (goombaState == DataDrivenMarioEntity.GOOMBA_STATE_SLEEPING) return;
         }
-        if (goombaState == DataDrivenMarioEntity.GOOMBA_STATE_FACEPLANT) {
-            if (eyelidLeft != null) {
-                eyelidLeft.setPosZ(-1.0F);
-            }
-            if (eyelidRight != null) {
-                eyelidRight.setPosZ(-1.0F);
+        if (marioMob.clientFaceplantBlend > 0.02F) {
+            float fb = marioMob.clientFaceplantBlend;
+            if (goombaState == DataDrivenMarioEntity.GOOMBA_STATE_FACEPLANT) {
+                if (eyelidLeft != null) eyelidLeft.setPosZ(-1.0F);
+                if (eyelidRight != null) eyelidRight.setPosZ(-1.0F);
             }
             if (body != null) {
-                body.setRotX(body.getRotX() - (65.0F * DEG_TO_RAD));
+                body.setRotX(body.getRotX() - (65.0F * DEG_TO_RAD) * fb);
+                body.setPosY(body.getPosY() + 2.2F * fb);
             }
-            return;
+            if (goombaState == DataDrivenMarioEntity.GOOMBA_STATE_FACEPLANT) return;
         }
-        if (goombaState == DataDrivenMarioEntity.GOOMBA_STATE_STUNNED) {
-            if (eyelidLeft != null) {
-                eyelidLeft.setPosZ(0.0F);
+        if (marioMob.clientStunnedBlend > 0.02F) {
+            float tb = marioMob.clientStunnedBlend;
+            if (goombaState == DataDrivenMarioEntity.GOOMBA_STATE_STUNNED) {
+                if (eyelidLeft != null) eyelidLeft.setPosZ(0.0F);
+                if (eyelidRight != null) eyelidRight.setPosZ(0.0F);
             }
-            if (eyelidRight != null) {
-                eyelidRight.setPosZ(0.0F);
+            if (head != null && !frozen) {
+                head.setRotZ(head.getRotZ() + Mth.sin(ageInTicks * 0.55F) * (14.0F * DEG_TO_RAD) * tb);
             }
-            if (head != null) {
-                head.setRotZ(head.getRotZ() + Mth.sin(ageInTicks * 0.55F) * (14.0F * DEG_TO_RAD));
+            if (!frozen && goombaState == DataDrivenMarioEntity.GOOMBA_STATE_STUNNED) {
+                if (pupilLeft != null) {
+                    pupilLeft.setPosX(Mth.cos(ageInTicks * 0.65F) * 0.70F);
+                    pupilLeft.setPosY(Mth.sin(ageInTicks * 0.65F) * 0.70F);
+                }
+                if (pupilRight != null) {
+                    pupilRight.setPosX(-Mth.cos(ageInTicks * 0.65F) * 0.70F);
+                    pupilRight.setPosY(-Mth.sin(ageInTicks * 0.65F) * 0.70F);
+                }
             }
-            if (pupilLeft != null) {
-                pupilLeft.setPosX(Mth.cos(ageInTicks * 0.65F) * 0.70F);
-                pupilLeft.setPosY(Mth.sin(ageInTicks * 0.65F) * 0.70F);
-            }
-            if (pupilRight != null) {
-                pupilRight.setPosX(-Mth.cos(ageInTicks * 0.65F) * 0.70F);
-                pupilRight.setPosY(-Mth.sin(ageInTicks * 0.65F) * 0.70F);
-            }
-            return;
+            if (goombaState == DataDrivenMarioEntity.GOOMBA_STATE_STUNNED) return;
         }
-        if (!marioMob.isQuirkActive()) {
+        boolean quirk = marioMob.isQuirkActive();
+        var actionCtrl = marioMob.getAnimatableInstanceCache().getManagerForId(marioMob.getId())
+                .getAnimationControllers().get(net.mario.mario_overworld.entity.base.BaseMarioGeoEntity.ACTION_CONTROLLER);
+        boolean actionPlaying = actionCtrl != null && actionCtrl.isPlayingTriggeredAnimation();
+        if (!quirk && !actionPlaying) {
             if (eyelidLeft != null) {
                 eyelidLeft.setPosZ(0.0F);
             }
@@ -309,7 +348,6 @@ public class MarioGeoModel<T extends LivingEntity & GeoEntity> extends Defaulted
         float targetPupilY = 0.0F;
         float convergence = 0.0F;
         boolean inTower = marioMob.isInGoombaTower();
-        boolean isTop = marioMob.isTowerTop();
 
         if (gazeTarget != null) {
             Vec3 eyePos = marioMob.getEyeWorldPos(partialTick);
@@ -360,22 +398,16 @@ public class MarioGeoModel<T extends LivingEntity & GeoEntity> extends Defaulted
                 convergence = (float) ((2.2D - totalDist) * 0.08D);
             }
 
-            marioMob.clientWanderGazeTimer = 0;
-            marioMob.clientWanderNextChangeMs = 0L;
+            marioMob.clientWanderNextTick = 0;
         } else {
-            // RÈGLE 3 : Sinon, il regarde toujours n'importe où !
-            // Change de point de regard ambiant uniquement toutes les 5 à 10 secondes (5000ms à 10000ms)
-            // pour garantir une stabilité totale et éviter tout tremblement ou bug visuel des yeux !
-            Minecraft mcPauseCheck = Minecraft.getInstance();
-            if (mcPauseCheck == null || !mcPauseCheck.isPaused()) {
-                long now = System.currentTimeMillis();
-                if (marioMob.clientWanderNextChangeMs == 0L) {
-                    // Désynchronise immédiatement le premier changement pour chaque Goomba grâce à son ID unique
-                    int idHash = Math.abs(marioMob.getId() * 37);
-                    marioMob.clientWanderNextChangeMs = now + 500L + (idHash % 4500L);
+            // Le délai de 5 à 10 secondes suit le temps du jeu, même après une pause.
+            if (dt > 0) {
+                int now = marioMob.tickCount;
+                if (marioMob.clientWanderNextTick == 0) {
+                    marioMob.clientWanderNextTick = now + 10 + Math.floorMod(marioMob.getId() * 37, 90);
                 }
-                if (now >= marioMob.clientWanderNextChangeMs) {
-                    marioMob.clientWanderNextChangeMs = now + 5000L + (long) marioMob.getRandom().nextInt(5000);
+                if (now >= marioMob.clientWanderNextTick) {
+                    marioMob.clientWanderNextTick = now + 100 + marioMob.getRandom().nextInt(100);
 
                     // Angles aléatoires d'inspection ambiante
                     float randYawDeg = (marioMob.getRandom().nextFloat() * 70.0F - 35.0F); // -35° à +35°
@@ -405,7 +437,7 @@ public class MarioGeoModel<T extends LivingEntity & GeoEntity> extends Defaulted
         }
 
         // Pendant l'animation "quirk", le Goomba ne détourne les yeux que s'il n'a AUCUNE cible repérée à fixer !
-        if (marioMob.isAmbientQuirkActive() && gazeTarget == null) {
+        if (gazeTarget == null && !inTower && quirk) {
             targetHeadYaw *= 0.20F;
             targetHeadPitch *= 0.20F;
             targetPupilX *= 0.20F;
@@ -413,16 +445,15 @@ public class MarioGeoModel<T extends LivingEntity & GeoEntity> extends Defaulted
             convergence = 0.0F;
         }
 
-        // Interpolation indépendante du framerate (exponentielle via getDeltaFrameTime) et figée en pause
-        Minecraft mc = Minecraft.getInstance();
-        boolean paused = mc != null && mc.isPaused();
-        float dt = (!paused && mc != null) ? Math.min(1.5F, Math.max(0.0F, mc.getDeltaFrameTime())) : 0.0F;
+        // Une seule interpolation par instant rendu, même si plusieurs passes dessinent le modèle.
+        boolean paused = dt == 0.0F;
         float eyeRate = gazeTarget != null ? 0.90F : 0.28F;
         float headRate = gazeTarget != null ? 0.45F : 0.16F;
         float lerpEyes = paused ? 0.0F : (1.0F - (float) Math.exp(-eyeRate * dt));
         float lerpHead = paused ? 0.0F : (1.0F - (float) Math.exp(-headRate * dt));
 
         if (!paused) {
+            marioMob.clientGazeConvergence = Mth.lerp(lerpEyes, marioMob.clientGazeConvergence, convergence);
             marioMob.clientGazePupilX = Mth.lerp(lerpEyes, marioMob.clientGazePupilX, targetPupilX);
             marioMob.clientGazePupilY = Mth.lerp(lerpEyes, marioMob.clientGazePupilY, targetPupilY);
             marioMob.clientGazeHeadYaw = inTower ? 0.0F : Mth.lerp(lerpHead, marioMob.clientGazeHeadYaw, targetHeadYaw);
@@ -436,14 +467,16 @@ public class MarioGeoModel<T extends LivingEntity & GeoEntity> extends Defaulted
         // Le regard libre n'incline la tête que hors tour (dans une tour, ils regardent droit devant)
         // tout en préservant intactes les animations Blockbench (dandinement, marche, respiration) qui
         // se répercutent dynamiquement sur le locator_head_top pour tous les Goombas empilés au-dessus !
-        if (!inTower && !marioMob.isQuirkActive()) {
+        if (!inTower && !quirk) {
             if (head != null && (Math.abs(marioMob.clientGazeHeadYaw) > 0.0001F || Math.abs(marioMob.clientGazeHeadPitch) > 0.0001F)) {
                 head.setRotY(head.getRotY() + marioMob.clientGazeHeadYaw);
                 head.setRotX(head.getRotX() + marioMob.clientGazeHeadPitch);
             }
         }
 
-        if (marioMob.isPassenger()) {
+        if (marioMob.isPassenger() && !actionPlaying) {
+            CoreGeoBone footRight = getAnimationProcessor().getBone("foot_right");
+            CoreGeoBone footLeft = getAnimationProcessor().getBone("foot_left");
             if (footRight != null) {
                 footRight.setRotX(0.0F);
                 footRight.setRotY(7.5F * DEG_TO_RAD);
@@ -465,7 +498,8 @@ public class MarioGeoModel<T extends LivingEntity & GeoEntity> extends Defaulted
         // RÈGLE D'OR : Pendant la Quirk, les yeux sont décoincés pour que ses pupilles fonctionnent
         // comme elles ont été modélisées et animées dans Blockbench (keyframes sur pupil_left et pupil_right) !
         // Hors Quirk, on applique le mécanisme de regard dynamique (gaze tracking).
-        if (!marioMob.isQuirkActive()) {
+        if (!quirk) {
+            convergence = marioMob.clientGazeConvergence;
             // Positionnement absolu et indépendant des pupilles pour chaque Goomba :
             // Ne jamais additionner à l'ancienne position du bone partagé du modèle pour éviter toute accumulation dans les tours !
             if (pupilLeft != null) {

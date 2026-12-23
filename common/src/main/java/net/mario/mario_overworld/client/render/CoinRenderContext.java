@@ -1,6 +1,7 @@
 package net.mario.mario_overworld.client.render;
 
-import software.bernie.geckolib.util.RenderUtils;
+import dev.architectury.utils.Env;
+import dev.architectury.utils.EnvExecutor;
 
 /**
  * Contexte Thread-Safe permettant à chaque pièce / power-up jeté au sol ou dans les airs (ItemEntity)
@@ -37,6 +38,10 @@ public final class CoinRenderContext {
 
     public static double getCurrentEntityTick() {
         double tick = CURRENT_ENTITY_TICK.get();
-        return tick >= 0.0D ? tick : RenderUtils.getCurrentTick();
+        if (tick >= 0.0D) {
+            return tick;
+        }
+        Double clientTick = EnvExecutor.getInEnv(Env.CLIENT, () -> software.bernie.geckolib.util.RenderUtils::getCurrentTick).orElse(0.0D);
+        return clientTick != null ? clientTick : 0.0D;
     }
 }

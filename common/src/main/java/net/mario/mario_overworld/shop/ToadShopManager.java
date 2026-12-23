@@ -94,8 +94,9 @@ public final class ToadShopManager {
     }
 
     public static void openShop(ServerPlayer player, ToadEntity toad) {
+        net.mario.mario_overworld.adventure.Journal.discover(player,toad.blockPosition(),"toad");
         toad.setTradingPlayer(player);
-        List<ShopItem> items = buildShopItems(toad);
+        List<ShopItem> items = pricedOffers(player,toad);
         FriendlyByteBuf buf = new FriendlyByteBuf(Unpooled.buffer());
         buf.writeVarInt(toad.getId());
         buf.writeVarInt(MarioCoinData.getCoins(player));
@@ -111,6 +112,12 @@ public final class ToadShopManager {
         buf.writeVarInt(toad.getId());
         buf.writeBoolean(scared);
         NetworkManager.sendToPlayer(player, FORCE_CLOSE_SHOP_PACKET, buf);
+    }
+
+    private static List<ShopItem> pricedOffers(ServerPlayer player, ToadEntity toad) {
+        return buildShopItems(toad).stream().map(item -> new ShopItem(item.offerIndex(), item.result(),
+                net.mario.mario_overworld.adventure.Journal.price(player,item.coinPrice()),item.uses(),
+                item.maxUses(),item.category())).toList();
     }
 
     public static List<ShopItem> buildShopItems(ToadEntity toad) {
@@ -193,7 +200,7 @@ public final class ToadShopManager {
         MerchantOffer offer = offers.get(offerIndex);
         int remaining = Math.max(0, offer.getMaxUses() - offer.getUses());
         int qty = Math.min(requestedQuantity, remaining);
-        int unitPrice = computeCoinPrice(offer);
+        int unitPrice = net.mario.mario_overworld.adventure.Journal.price(player,computeCoinPrice(offer));
 
         if (qty <= 0 || unitPrice <= 0 || offer.getResult().isEmpty()
                 || offer.getResult().getItem() instanceof MarioCoinItem) {
@@ -226,8 +233,12 @@ public final class ToadShopManager {
         sendSync(player, toad, true, offerIndex, qty, totalCost);
     }
 
+    public static void refresh(ServerPlayer player, ToadEntity toad) {
+        sendSync(player, toad, false, -1, 0, 0);
+    }
+
     private static void sendSync(ServerPlayer player, ToadEntity toad, boolean success, int offerIndex, int qty, int totalSpent) {
-        List<ShopItem> items = buildShopItems(toad);
+        List<ShopItem> items = pricedOffers(player,toad);
         FriendlyByteBuf buf = new FriendlyByteBuf(Unpooled.buffer());
         buf.writeVarInt(toad.getId());
         buf.writeVarInt(MarioCoinData.getCoins(player));

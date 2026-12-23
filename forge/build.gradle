@@ -63,7 +63,18 @@ remapJar {
     inputFile.set shadowJar.archiveFile
 }
 
-if (project.hasProperty("marioSmoke")) {
+if (project.hasProperty("marioServer")) {
+    loom.runs.server {
+        runDir project.property("marioServer")
+        programArgs "nogui"
+    }
+}
+if (project.hasProperty("marioPeer")) {
+    loom.runs.client {
+        runDir project.property("marioPeer")
+        programArgs "--quickPlayMultiplayer", "127.0.0.1:" + project.property("marioPort"), "--username", project.property("marioName")
+    }
+} else if (project.hasProperty("marioSmoke")) {
     loom.runs.client {
         runDir project.property("marioSmoke")
         programArgs "--quickPlaySingleplayer", "Smoke"

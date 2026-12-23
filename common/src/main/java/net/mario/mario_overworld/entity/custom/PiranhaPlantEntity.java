@@ -2,6 +2,7 @@ package net.mario.mario_overworld.entity.custom;
 
 import net.mario.mario_overworld.Mario_overworld;
 import net.mario.mario_overworld.block.WarpPipeBlock;
+import net.mario.mario_overworld.adventure.PlantOrders;
 import net.mario.mario_overworld.data.MobDefinition;
 import net.mario.mario_overworld.entity.base.BaseMarioGeoEntity;
 import net.mario.mario_overworld.entity.projectile.FireballProjectileEntity;
@@ -292,15 +293,16 @@ public class PiranhaPlantEntity extends DataDrivenMarioEntity implements Ownable
 
     @Override
     public void registerControllers(AnimatableManager.ControllerRegistrar controllers) {
-        super.registerControllers(controllers);
+        controllers.add(new AnimationController<>(this, MOVEMENT_CONTROLLER, 4, this::predicateMovement));
         controllers.add(new AnimationController<>(this, PIRANHA_ACTION_CONTROLLER, 2, state -> {
                     if (net.mario.mario_overworld.util.MarioFreezeManager.isFrozen(this)) {
                         state.getController().setAnimationSpeed(0.0D);
                         return PlayState.CONTINUE;
                     }
                     state.getController().setAnimationSpeed(1.0D);
-                    return PlayState.STOP;
+                    return state.getController().isPlayingTriggeredAnimation() ? PlayState.CONTINUE : PlayState.STOP;
                 })
+                .receiveTriggeredAnimations()
                 .triggerableAnim("bite", PIRANHA_BITE_ANIM)
                 .triggerableAnim("item", PIRANHA_ITEM_ANIM));
     }
@@ -312,6 +314,10 @@ public class PiranhaPlantEntity extends DataDrivenMarioEntity implements Ownable
             return PlayState.CONTINUE;
         }
         int piranhaState = this.getPiranhaState();
+        if (piranhaState == STATE_HIDDEN && this.clientRetraction >= 0.98F) {
+            state.getController().setAnimationSpeed(0.0D);
+            return PlayState.STOP;
+        }
         if (piranhaState == STATE_SLEEPING) {
             state.getController().setAnimationSpeed(1.0D);
             return state.setAndContinue(PIRANHA_SLEEP_ANIM);
@@ -327,6 +333,9 @@ public class PiranhaPlantEntity extends DataDrivenMarioEntity implements Ownable
         }
         return state.setAndContinue(PIRANHA_IDLE_ANIM);
     }
+
+    public PlantOrders order = PlantOrders.AGGRESSIVE;
+    public int bond;
 
     public boolean isTamed() {
         return this.entityData.get(DATA_TAMED);
@@ -495,6 +504,7 @@ public class PiranhaPlantEntity extends DataDrivenMarioEntity implements Ownable
 
         if (this.isTamed()) {
             UUID ownerUuid = this.getOwnerUUID();
+            if (!order.allows(ownerUuid == null ? null : level().getPlayerByUUID(ownerUuid),living,distanceToSqr(living))) return false;
             if (ownerUuid != null && ownerUuid.equals(living.getUUID())) {
                 return false;
             }
@@ -731,6 +741,17 @@ public class PiranhaPlantEntity extends DataDrivenMarioEntity implements Ownable
 
     @Override
     protected InteractionResult mobInteract(Player player, InteractionHand hand) {
+        if (isTamed() && (player.getUUID().equals(getOwnerUUID()) || player.hasPermissions(2))
+                && player.getItemInHand(hand).getItem() instanceof net.mario.mario_overworld.item.WalkPhoneItem) {
+            if (!level().isClientSide()) {
+                order = order.next();
+                if (order == PlantOrders.PASSIVE) {
+                    cancelPendingAttack();
+                }
+                player.displayClientMessage(order.label(),true);
+            }
+            return InteractionResult.sidedSuccess(level().isClientSide());
+        }
         if (this.tryPickupAsPottedItem(player, hand)) {
             return InteractionResult.sidedSuccess(this.level().isClientSide());
         }
@@ -739,9 +760,16 @@ public class PiranhaPlantEntity extends DataDrivenMarioEntity implements Ownable
         if (this.isAlive() && this.isTamed()) {
             if (PottedPiranhaItem.isPiranhaFood(heldStack)
                     && (this.getHealth() < this.getMaxHealth() || this.portableStamina < PottedPiranhaItem.MAX_STAMINA)) {
+                if (!this.isPlayerAllowedToModify(player)) {
+                    if (!this.level().isClientSide()) {
+                        this.level().playSound(null, this.blockPosition(), SoundEvents.VILLAGER_NO, SoundSource.NEUTRAL, 0.6F, 1.1F);
+                    }
+                    return InteractionResult.sidedSuccess(this.level().isClientSide());
+                }
                 if (!this.level().isClientSide()) {
                     this.heal(4.0F);
-                    this.setPortableStamina(this.portableStamina + PottedPiranhaItem.getFoodStaminaRestore(heldStack));
+                    this.bond = Math.min(10,bond+1);
+                    this.setPortableStamina(this.portableStamina + PottedPiranhaItem.getFoodStaminaRestore(heldStack) + bond/5);
                     this.level().playSound(null, this.blockPosition(), SoundEvents.GENERIC_EAT, SoundSource.NEUTRAL, 0.85F, 1.05F);
                     if (this.level() instanceof ServerLevel serverLevel) {
                         serverLevel.sendParticles(ParticleTypes.HEART, this.getX(), this.getY() + 1.3D, this.getZ(), 4, 0.25D, 0.2D, 0.25D, 0.02D);
@@ -775,6 +803,12 @@ public class PiranhaPlantEntity extends DataDrivenMarioEntity implements Ownable
         if (this.isAlive()
                 && this.getPiranhaState() != STATE_HIDDEN
                 && (heldStack.getItem() instanceof MarioCoinItem || heldStack.is(Items.GOLD_NUGGET))) {
+            if (this.isTamed() && !this.isPlayerAllowedToModify(player)) {
+                if (!this.level().isClientSide()) {
+                    this.level().playSound(null, this.blockPosition(), SoundEvents.VILLAGER_NO, SoundSource.NEUTRAL, 0.6F, 1.1F);
+                }
+                return InteractionResult.sidedSuccess(this.level().isClientSide());
+            }
             if (!this.level().isClientSide()) {
                 this.singingTicks = SINGING_DURATION_TICKS;
                 this.melodyStep = 0;
@@ -815,6 +849,15 @@ public class PiranhaPlantEntity extends DataDrivenMarioEntity implements Ownable
         }
     }
 
+    private void cancelPendingAttack() {
+        this.setTarget(null);
+        this.pendingPowerUpTicks = 0;
+        this.pendingPowerUpTargetUuid = null;
+        this.pendingPowerUpType = null;
+        this.setPowerUpChargeTicks(0);
+        this.setInhaleTicks(0);
+    }
+
     @Override
     protected void customServerAiStep() {
         super.customServerAiStep();
@@ -835,18 +878,19 @@ public class PiranhaPlantEntity extends DataDrivenMarioEntity implements Ownable
 
         if (this.isAnchorRedstonePowered()) {
             this.setPiranhaState(STATE_HIDDEN);
-            this.setTarget(null);
+            this.cancelPendingAttack();
             this.singingTicks = 0;
             this.biteCooldown = 0;
             this.biteAnimTicks = 0;
             this.wildWakePauseTicks = 0;
-            this.pendingPowerUpTicks = 0;
-            this.pendingPowerUpTargetUuid = null;
-            this.pendingPowerUpType = null;
-            this.setPowerUpChargeTicks(0);
-            this.setInhaleTicks(0);
             this.clearAlertState();
             return;
+        }
+
+        // An inhale can also be restored from NBT. Keep digestion and coin collection running.
+        if (this.isTamed() && order == PlantOrders.PASSIVE
+                && (this.pendingPowerUpTicks > 0 || this.getInhaleTicks() > 0 || this.getTarget() != null)) {
+            this.cancelPendingAttack();
         }
 
         if (this.singingTicks > 0) {
@@ -1104,9 +1148,28 @@ public class PiranhaPlantEntity extends DataDrivenMarioEntity implements Ownable
         }
     }
 
+    private LivingEntity cachedPiranhaTarget = null;
+    private int nextPiranhaTargetScanTick = 0;
+
     @Nullable
     private LivingEntity findNearestPiranhaTarget() {
+        if (isTamed() && order == PlantOrders.PASSIVE) return null;
+        if (this.tickCount < this.nextPiranhaTargetScanTick) {
+            if (this.cachedPiranhaTarget != null && this.cachedPiranhaTarget.isAlive()
+                    && this.isValidAttackTarget(this.cachedPiranhaTarget)) {
+                double maxRange = this.isTamed() ? SLEEP_DETECTION_RANGE : 8.0D;
+                if (this.distanceToSqr(this.cachedPiranhaTarget) <= maxRange * maxRange) {
+                    return this.cachedPiranhaTarget;
+                }
+            }
+            if (this.cachedPiranhaTarget == null) {
+                return null;
+            }
+        }
+        this.nextPiranhaTargetScanTick = this.tickCount + 3;
+        Player master = getOwnerUUID()==null ? null : level().getPlayerByUUID(getOwnerUUID());
         double maxSearchRange = this.isTamed() ? SLEEP_DETECTION_RANGE : 8.0D;
+        double maxSearchRangeSq = maxSearchRange * maxSearchRange;
         EvolutionType evo = this.getEvolutionType();
         List<LivingEntity> candidates = this.level().getEntitiesOfClass(
                 LivingEntity.class,
@@ -1116,21 +1179,32 @@ public class PiranhaPlantEntity extends DataDrivenMarioEntity implements Ownable
                         return false;
                     }
                     double distSq = this.distanceToSqr(candidate);
-                    if (distSq > maxSearchRange * maxSearchRange) {
+                    if (distSq > maxSearchRangeSq) {
                         return false;
                     }
                     if (!this.isTamed() && !(candidate instanceof Player) && !(candidate instanceof AbstractVillager) && !(candidate instanceof AbstractGolem)) {
                         return distSq <= CLASSIC_BITE_RANGE * CLASSIC_BITE_RANGE + 1.0D;
                     }
-                    if (evo == EvolutionType.PUTRID && distSq <= PUTRID_CLOUD_RANGE * PUTRID_CLOUD_RANGE) {
-                        return true;
-                    }
-                    return distSq <= 4.0D * 4.0D || this.hasLineOfSight(candidate);
+                    return true;
                 }
         );
-        return candidates.stream()
-                .min(Comparator.comparingDouble(this::distanceToSqr))
-                .orElse(null);
+        if (candidates.isEmpty()) {
+            this.cachedPiranhaTarget = null;
+            return null;
+        }
+        candidates.sort(Comparator.comparingDouble(e -> order.score(master, e, distanceToSqr(e))));
+        LivingEntity best = null;
+        for (LivingEntity candidate : candidates) {
+            double distSq = this.distanceToSqr(candidate);
+            if ((evo == EvolutionType.PUTRID && distSq <= PUTRID_CLOUD_RANGE * PUTRID_CLOUD_RANGE)
+                    || distSq <= 4.0D * 4.0D
+                    || this.hasLineOfSight(candidate)) {
+                best = candidate;
+                break;
+            }
+        }
+        this.cachedPiranhaTarget = best;
+        return best;
     }
 
     private boolean isPlayerStealthSafe(Player player) {
@@ -1567,8 +1641,11 @@ public class PiranhaPlantEntity extends DataDrivenMarioEntity implements Ownable
         if (!this.isTamed() || this.getOwnerUUID() == null || !(this.level() instanceof ServerLevel serverLevel)) {
             return false;
         }
+        if (((this.tickCount + this.getId()) & 3) != 0) {
+            return false;
+        }
         ServerPlayer owner = serverLevel.getServer().getPlayerList().getPlayer(this.getOwnerUUID());
-        if (owner == null || !owner.isAlive()) {
+        if (owner == null || !owner.isAlive() || owner.serverLevel() != serverLevel) {
             return false;
         }
         double searchRange = evo == EvolutionType.BIG ? 7.5D : 5.5D;
@@ -1742,6 +1819,8 @@ public class PiranhaPlantEntity extends DataDrivenMarioEntity implements Ownable
         compound.putInt("PiranhaInhaleTicks", this.getInhaleTicks());
         compound.putBoolean("PiranhaHasSpikeBall", this.hasSpikeBall());
         compound.putInt("PiranhaSpikeReloadTicks", this.spikeReloadTicks);
+        compound.putString("PlantOrder",order.key());
+        compound.putInt("PlantBond",bond);
         compound.putInt("PiranhaSwallowedXp", this.swallowedXp);
         compound.putInt("PiranhaPortableStamina", this.portableStamina);
         if (!this.swallowedDrops.isEmpty()) {
@@ -1799,6 +1878,8 @@ public class PiranhaPlantEntity extends DataDrivenMarioEntity implements Ownable
             this.setHasSpikeBall(compound.getBoolean("PiranhaHasSpikeBall"));
         }
         this.spikeReloadTicks = compound.getInt("PiranhaSpikeReloadTicks");
+        order = PlantOrders.read(compound.getString("PlantOrder"));
+        bond = Mth.clamp(compound.getInt("PlantBond"),0,10);
         this.swallowedXp = compound.getInt("PiranhaSwallowedXp");
         if (compound.contains("PiranhaPortableStamina")) {
             this.setPortableStamina(compound.getInt("PiranhaPortableStamina"));

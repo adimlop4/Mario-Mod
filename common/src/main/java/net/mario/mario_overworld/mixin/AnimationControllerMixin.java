@@ -95,6 +95,18 @@ public abstract class AnimationControllerMixin<T extends GeoAnimatable> implemen
     @Shadow
     protected CoreGeoModel<T> lastModel;
 
+    @Shadow
+    public abstract double getAnimationSpeed();
+
+    @Shadow
+    protected double tickOffset;
+
+    @Unique
+    private double mario_overworld$lastSeekTime = Double.NaN;
+
+    @Unique
+    private double mario_overworld$accumulatedTick = 0.0D;
+
     @Unique
     private final Set<String> mario_overworld$previousAnimatedBones = new HashSet<>();
 
@@ -146,6 +158,28 @@ public abstract class AnimationControllerMixin<T extends GeoAnimatable> implemen
     @Override
     public Set<String> mario_overworld$getActiveAnimatedBoneNames() {
         return this.mario_overworld$activeAnimatedBones;
+    }
+
+    @Inject(method = "adjustTick", at = @At("HEAD"), cancellable = true)
+    private void mario_overworld$accumulatePhaseTick(double tick, org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable<Double> cir) {
+        if (this.shouldResetTick) {
+            this.shouldResetTick = false;
+            this.tickOffset = tick;
+            this.mario_overworld$lastSeekTime = tick;
+            this.mario_overworld$accumulatedTick = 0.0D;
+            cir.setReturnValue(0.0D);
+            return;
+        }
+        if (Double.isNaN(this.mario_overworld$lastSeekTime) || tick < this.mario_overworld$lastSeekTime) {
+            this.mario_overworld$lastSeekTime = tick;
+        }
+        double delta = Math.max(0.0D, tick - this.mario_overworld$lastSeekTime);
+        this.mario_overworld$lastSeekTime = tick;
+        double speed = Math.max(0.0D, this.getAnimationSpeed());
+        if (speed > 0.0D) {
+            this.mario_overworld$accumulatedTick += delta * speed;
+        }
+        cir.setReturnValue(this.mario_overworld$accumulatedTick);
     }
 
     @Inject(method = "process", at = @At("HEAD"), cancellable = true)
@@ -257,6 +291,7 @@ public abstract class AnimationControllerMixin<T extends GeoAnimatable> implemen
                 this.mario_overworld$snapshotCapturedForAnimation = this.currentAnimation.animation();
             } else if (this.currentAnimation != null
                     && this.mario_overworld$snapshotCapturedForAnimation != this.currentAnimation.animation()) {
+                this.mario_overworld$previousAnimatedBones.addAll(this.mario_overworld$activeAnimatedBones);
                 this.mario_overworld$captureTransitionSnapshots(snapshots);
                 this.mario_overworld$snapshotCapturedForAnimation = this.currentAnimation.animation();
             }

@@ -47,7 +47,7 @@ public class AutoGeckoItemRenderer<T extends Item & GeoAnimatable> extends GeoIt
     public long getInstanceId(T animatable) {
         long contextId = CoinRenderContext.getCurrentInstanceId();
         if (contextId != -1L) {
-            return contextId & 31L;
+            return contextId;
         }
         return (long) System.identityHashCode(animatable);
     }

@@ -23,6 +23,7 @@ import net.minecraft.sounds.SoundSource;
 import net.minecraft.util.Mth;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
+import net.mario.mario_overworld.adventure.PlantOrders;
 import net.minecraft.world.InteractionResultHolder;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.effect.MobEffects;
@@ -98,6 +99,8 @@ public class PottedPiranhaItem extends Item implements GeoAnimatable {
         ItemStack stack = new ItemStack(ModItems.POTTED_PIRANHA_ITEM.get(), 1);
         CompoundTag tag = stack.getOrCreateTag();
         tag.putString(TAG_EVOLUTION, plant.getEvolutionType().getId());
+        tag.putString("PlantOrder",plant.order.key());
+        tag.putInt("PlantBond",plant.bond);
         tag.putInt(TAG_STAMINA, Mth.clamp(plant.getPortableStamina(), 0, MAX_STAMINA));
         tag.putFloat(TAG_HEALTH, Math.max(1.0F, plant.getHealth()));
         if (plant.getOwnerUUID() != null) {
@@ -179,7 +182,9 @@ public class PottedPiranhaItem extends Item implements GeoAnimatable {
         if (restore <= 0 || current >= MAX_STAMINA) {
             return false;
         }
-        setStamina(pottedStack, current + restore);
+        int bond = Math.min(10,PlantOrders.bond(pottedStack)+1);
+        pottedStack.getOrCreateTag().putInt("PlantBond",bond);
+        setStamina(pottedStack, current + restore + bond/5);
         if (player == null || !player.getAbilities().instabuild) {
             foodStack.shrink(1);
         }
@@ -221,6 +226,10 @@ public class PottedPiranhaItem extends Item implements GeoAnimatable {
     @Override
     public InteractionResultHolder<ItemStack> use(Level level, Player player, InteractionHand usedHand) {
         ItemStack pottedStack = player.getItemInHand(usedHand);
+        if (player.isShiftKeyDown()) {
+            if (!level.isClientSide()) PlantOrders.cycle(pottedStack,player);
+            return InteractionResultHolder.sidedSuccess(pottedStack,level.isClientSide());
+        }
         if (getStamina(pottedStack) < MAX_STAMINA) {
             InteractionHand otherHand = usedHand == InteractionHand.MAIN_HAND ? InteractionHand.OFF_HAND : InteractionHand.MAIN_HAND;
             ItemStack otherStack = player.getItemInHand(otherHand);
@@ -353,6 +362,8 @@ public class PottedPiranhaItem extends Item implements GeoAnimatable {
             ownerUuid = player.getUUID();
         }
         piranha.setOwnerUUID(ownerUuid);
+        piranha.order = PlantOrders.mode(stack);
+        piranha.bond = PlantOrders.bond(stack);
         piranha.setAnchorPos(anchorPos);
         piranha.setPlantedInPot(isEmptyPot);
         piranha.setPortableStamina(getStamina(stack));
@@ -445,6 +456,8 @@ public class PottedPiranhaItem extends Item implements GeoAnimatable {
     public void appendHoverText(ItemStack stack, @Nullable Level level, List<Component> tooltipComponents, TooltipFlag isAdvanced) {
         super.appendHoverText(stack, level, tooltipComponents, isAdvanced);
         PiranhaPlantEntity.EvolutionType evo = getEvolutionType(stack);
+        tooltipComponents.add(PlantOrders.mode(stack).label());
+        tooltipComponents.add(Component.translatable("plant.mario_overworld.bond",PlantOrders.bond(stack)));
         int stamina = getStamina(stack);
         tooltipComponents.add(Component.translatable(
                 "tooltip.mario_overworld.potted_piranha.evolution",

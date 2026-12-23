@@ -147,7 +147,7 @@
       "min_scale": 0.85,
       "max_scale": 1.2,
       "shadow_radius": 0.0,
-      "turns_head": true,
+      "turns_head": false,
       "emissive_layer": true,
       "dynamic_light_level": 12,
       "fire_immune": true,

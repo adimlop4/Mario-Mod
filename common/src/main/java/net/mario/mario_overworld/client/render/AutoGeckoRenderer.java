@@ -134,7 +134,7 @@ public class AutoGeckoRenderer<T extends LivingEntity & GeoEntity> extends GeoEn
 
         super.render(entity, entityYaw, partialTick, poseStack, bufferSource, packedLight);
 
-        if (!this.renderingTowerPassenger && MarioFreezeManager.isFrozen(entity)) {
+        if (MarioFreezeManager.isFrozen(entity)) {
             MarioFreezeRenderer.renderFrozenIceBlock(entity, poseStack, bufferSource, packedLight);
         }
 
@@ -236,8 +236,9 @@ public class AutoGeckoRenderer<T extends LivingEntity & GeoEntity> extends GeoEn
 
         poseStack.pushPose();
         try {
-            // Placé en haut de la hitbox, légèrement décalé à droite/haut pour aligner la direction bas-gauche -> haut-droite des gouttes
-            poseStack.translate(0.0D, mob.getBbHeight() + 0.08D, 0.0D);
+            // Placé au sommet de la hitbox (ou de la tour complète)
+            double sweatHeight = mob instanceof DataDrivenMarioEntity dm ? dm.getTowerTotalHeight() : mob.getBbHeight();
+            poseStack.translate(0.0D, sweatHeight + 0.08D, 0.0D);
             poseStack.mulPose(this.entityRenderDispatcher.cameraOrientation());
             poseStack.mulPose(Axis.YP.rotationDegrees(180.0F));
             poseStack.translate(0.30F + drift, 0.08F + drift, 0.0F);
@@ -298,7 +299,8 @@ public class AutoGeckoRenderer<T extends LivingEntity & GeoEntity> extends GeoEn
         if ("locator_power_up".equals(bone.getName())
                 && !isReRender
                 && animatable instanceof PiranhaPlantEntity piranha
-                && piranha.getPiranhaState() != PiranhaPlantEntity.STATE_HIDDEN) {
+                && piranha.getPiranhaState() != PiranhaPlantEntity.STATE_HIDDEN
+                && piranha.clientRetraction < 0.05F) {
             boolean renderSpike = piranha.getEvolutionType() == PiranhaPlantEntity.EvolutionType.PTOOIE
                     && piranha.hasSpikeBall()
                     && piranha.getPiranhaState() != PiranhaPlantEntity.STATE_SLEEPING;
@@ -512,8 +514,9 @@ public class AutoGeckoRenderer<T extends LivingEntity & GeoEntity> extends GeoEn
                 poseStack.scale(cancelParentScale, cancelParentScale, cancelParentScale);
             }
 
-            // 3. Compensation de la rotation de corps automatique appliquée par GeckoLib dans actuallyRender (180 - riderYaw).
-            float riderYaw = Mth.rotLerp(partialTick, riderGoomba.yRotO, riderGoomba.getYRot());
+            // 3. Compensation de la rotation de corps (lerpBodyRot) + léger -0.01f Y anti-dérive GeckoLib actuallyRender.
+            float riderYaw = Mth.rotLerp(partialTick, parentGoomba.yBodyRotO, parentGoomba.yBodyRot);
+            poseStack.translate(0.0F, -0.01F, 0.0F);
             poseStack.mulPose(Axis.YP.rotationDegrees(riderYaw - 180.0F));
 
             this.renderingTowerPassenger = true;

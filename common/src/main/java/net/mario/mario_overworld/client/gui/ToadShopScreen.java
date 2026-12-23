@@ -29,7 +29,7 @@ import java.util.List;
  * - Modèle 3D vivant du Toad Marchand qui suit la souris du regard + bulle de dialogue dynamique.
  * - Onglets de catégories (Tous, Power-Ups, Blocs, Vivres) et grille de cartes modernes avec scroll.
  * - Sélecteur de quantité (- / 1 / + / MAX) et achat en 1 clic directement avec le compteur de Pièces Mario.
- * - Animations fluides (ouverture zoom, objet flottant en vitrine, flash doré, popups flottants, secousse si fonds insuffisants).
+ * - Animations fluides (ouverture zoom, objet flottant en vitrine, flash doré, secousse si fonds insuffisants).
  */
 @Environment(EnvType.CLIENT)
 public class ToadShopScreen extends Screen {
@@ -40,12 +40,17 @@ public class ToadShopScreen extends Screen {
     private static final int COLS = 3;
     private static final int VISIBLE_ROWS = 3;
     private static final int CARD_W = 68;
-    private static final int CARD_H = 44;
+    private static final int CARD_H = 41;
     private static final int CARD_GAP_X = 6;
     private static final int CARD_GAP_Y = 5;
 
+    // Une seule sélection mémorisée, liée au marchand et à la session de jeu.
+    private static java.util.UUID lastMerchant;
+    private static int lastCategory, lastOffer, lastScroll;
+    private boolean closePacketSent = false;
     private final int toadEntityId;
     private int playerCoins;
+    private int lastSyncedClientCoins;
     private List<ShopItem> allItems;
     private List<ShopItem> filteredItems = new ArrayList<>();
 
@@ -61,22 +66,44 @@ public class ToadShopScreen extends Screen {
     private long lastClickMs = 0L;
     private int lastClickedOfferIndex = -1;
     private String toadDialogue;
-    private final List<FloatingPopup> popups = new ArrayList<>();
     private ItemStack coinIcon = ItemStack.EMPTY;
-
-    private record FloatingPopup(String text, int color, float x, float y, long createdMs) {
-    }
 
     public ToadShopScreen(int toadEntityId, int playerCoins, List<ShopItem> items) {
         super(Component.translatable("gui.mario_overworld.toad_shop.title"));
         this.toadEntityId = toadEntityId;
         this.playerCoins = playerCoins;
+        this.lastSyncedClientCoins = MarioCoinData.getClientCoins();
         this.allItems = new ArrayList<>(items);
         this.toadDialogue = Component.translatable("gui.mario_overworld.toad_shop.welcome").getString();
-        rebuildFilter();
-        if (!this.filteredItems.isEmpty()) {
-            this.selectedOfferIndex = this.filteredItems.get(0).offerIndex();
+        var level = net.minecraft.client.Minecraft.getInstance().level;
+        var entity = level == null ? null : level.getEntity(toadEntityId);
+        if (entity != null && entity.getUUID().equals(lastMerchant)) {
+            activeCategory = lastCategory;
+            selectedOfferIndex = lastOffer;
+            scrollRow = lastScroll;
         }
+        rebuildFilter();
+    }
+
+    public static void resetMemory() {
+        lastMerchant = null;
+        lastCategory = 0;
+        lastOffer = -1;
+        lastScroll = 0;
+    }
+
+    @Override
+    public void removed() {
+        if (!this.closePacketSent) {
+            this.closePacketSent = true;
+            ToadShopManager.ClientHandler.sendClose(this.toadEntityId);
+        }
+        var entity = minecraft != null && minecraft.level != null ? minecraft.level.getEntity(toadEntityId) : null;
+        lastMerchant = entity == null ? null : entity.getUUID();
+        lastCategory = activeCategory;
+        lastOffer = selectedOfferIndex;
+        lastScroll = scrollRow;
+        super.removed();
     }
 
     public int getToadEntityId() {
@@ -90,12 +117,16 @@ public class ToadShopScreen extends Screen {
 
     @Override
     public void onClose() {
-        ToadShopManager.ClientHandler.sendClose(this.toadEntityId);
+        if (!this.closePacketSent) {
+            this.closePacketSent = true;
+            ToadShopManager.ClientHandler.sendClose(this.toadEntityId);
+        }
         super.onClose();
     }
 
     public void onServerSync(int newCoins, List<ShopItem> updatedItems, boolean success, int offerIndex, int qty, int totalSpent) {
         this.playerCoins = newCoins;
+        this.lastSyncedClientCoins = MarioCoinData.getClientCoins();
         this.allItems = new ArrayList<>(updatedItems);
         rebuildFilter();
 
@@ -108,17 +139,16 @@ public class ToadShopScreen extends Screen {
         int panelY = (this.height - PANEL_H) / 2;
         long now = System.currentTimeMillis();
 
+        if (offerIndex < 0) return; // Réassort, sans achat.
         // La sélection peut changer pendant l'aller-retour réseau.
         ShopItem purchased = updatedItems.stream().filter(item -> item.offerIndex() == offerIndex)
                 .findFirst().orElse(null);
         if (success) {
             this.lastPurchaseMs = now;
             this.toadDialogue = Component.translatable("gui.mario_overworld.toad_shop.thanks").getString();
-            this.popups.add(new FloatingPopup("-" + totalSpent + " ●", 0xFFFFD700, panelX + PANEL_W - 58, panelY + 14, now));
             if (purchased != null) {
-                int gainedCount = qty * purchased.result().getCount();
-                this.popups.add(new FloatingPopup("+" + gainedCount + " " + purchased.result().getHoverName().getString(),
-                        0xFF55FF88, panelX + LEFT_W + 120, panelY + PANEL_H - 34, now));
+                this.toadDialogue = "+" + qty * purchased.result().getCount() + " "
+                        + purchased.result().getHoverName().getString() + "  (-" + totalSpent + " ●)";
             }
         } else {
             this.lastErrorMs = now;
@@ -184,10 +214,9 @@ public class ToadShopScreen extends Screen {
         }
 
         long now = System.currentTimeMillis();
-        float openT = Mth.clamp((now - this.openedAtMs) / 180.0F, 0.0F, 1.0F);
-        // Courbe ease-out cubique
-        float ease = 1.0F - (float) Math.pow(1.0F - openT, 3.0D);
-        float scale = 0.88F + 0.12F * ease;
+        float scale = panelScale(now);
+        mouseX = Mth.floor(panelCoordinate(mouseX, width, scale));
+        mouseY = Mth.floor(panelCoordinate(mouseY, height, scale));
 
         int panelX = (this.width - PANEL_W) / 2;
         int panelY = (this.height - PANEL_H) / 2;
@@ -218,8 +247,7 @@ public class ToadShopScreen extends Screen {
 
         pose.popPose();
 
-        // Popups flottants par-dessus
-        renderPopups(g, now);
+
 
         super.render(g, mouseX, mouseY, partialTick);
     }
@@ -240,6 +268,11 @@ public class ToadShopScreen extends Screen {
         g.drawString(this.font, title, x + 12, y + 10, 0xFFFFF3B0, true);
 
         // Badge solde de pièces en haut à droite
+        int liveClientCoins = MarioCoinData.getClientCoins();
+        if (liveClientCoins != this.lastSyncedClientCoins) {
+            this.lastSyncedClientCoins = liveClientCoins;
+            this.playerCoins = liveClientCoins;
+        }
         int coins = this.playerCoins;
         ShopItem selected = getSelectedItem();
         int previewCost = selected != null && !selected.isOutOfStock() ? selected.coinPrice() * this.quantity : 0;
@@ -468,8 +501,10 @@ public class ToadShopScreen extends Screen {
         g.fill(plusX, y, plusX + btnSize, y + h, plusHover ? 0xFF3A4870 : 0xFF232C47);
         g.drawCenteredString(this.font, "+", plusX + btnSize / 2, y + 6, 0xFFFFFFFF);
 
-        // Gros bouton ACHETER
-        int buyX = plusX + btnSize + 8;
+        int maxX = plusX + btnSize + 4;
+        g.fill(maxX, y, maxX + 28, y + h, isInside(mouseX, mouseY, maxX, y, 28, h) ? 0xFF3A4870 : 0xFF232C47);
+        g.drawCenteredString(this.font, "MAX", maxX + 14, y + 6, 0xFFFFE498);
+        int buyX = maxX + 32;
         int buyW = (x + w) - buyX;
         int totalCost = selected.coinPrice() * this.quantity;
         boolean soldOut = selected.isOutOfStock();
@@ -502,18 +537,14 @@ public class ToadShopScreen extends Screen {
         g.drawCenteredString(this.font, buyText, bx + buyW / 2, y + 6, 0xFFFFFFFF);
     }
 
-    private void renderPopups(GuiGraphics g, long now) {
-        this.popups.removeIf(p -> now - p.createdMs() > 1100L);
-        for (FloatingPopup p : this.popups) {
-            float progress = (now - p.createdMs()) / 1100.0F;
-            int alpha = Mth.clamp((int) ((1.0F - progress) * 255.0F), 0, 255);
-            if (alpha <= 4) {
-                continue;
-            }
-            int py = (int) (p.y() - progress * 24.0F);
-            int color = (alpha << 24) | (p.color() & 0x00FFFFFF);
-            g.drawCenteredString(this.font, p.text(), (int) p.x(), py, color);
-        }
+    private float panelScale(long now) {
+        float t = Mth.clamp((now - openedAtMs) / 180.0F, 0.0F, 1.0F);
+        float fit = Math.min(1F, Math.min(width / (PANEL_W + 12F), height / (PANEL_H + 12F)));
+        return fit * (1F - 0.12F * (1F - t) * (1F - t) * (1F - t));
+    }
+
+    private static double panelCoordinate(double cursor, int size, float scale) {
+        return size * 0.5 + (cursor - size * 0.5) / scale;
     }
 
     @Override
@@ -521,6 +552,9 @@ public class ToadShopScreen extends Screen {
         if (button != 0) {
             return super.mouseClicked(mouseX, mouseY, button);
         }
+        float scale = panelScale(System.currentTimeMillis());
+        mouseX = panelCoordinate(mouseX, width, scale);
+        mouseY = panelCoordinate(mouseY, height, scale);
         int panelX = (this.width - PANEL_W) / 2;
         int panelY = (this.height - PANEL_H) / 2;
         int rightX = panelX + LEFT_W;
@@ -593,9 +627,15 @@ public class ToadShopScreen extends Screen {
             int minusX = barX;
             int qtyX = minusX + btnSize + 3;
             int plusX = qtyX + 30 + 3;
-            int buyX = plusX + btnSize + 8;
+            int maxX = plusX + btnSize + 4;
+            int buyX = maxX + 32;
             int buyW = (barX + barW) - buyX;
 
+            if (isInside(mouseX, mouseY, maxX, barY, 28, 20)) {
+                this.quantity = Math.max(1, Math.min(selected.remainingStock(), playerCoins / Math.max(1, selected.coinPrice())));
+                playClick();
+                return true;
+            }
             if (isInside(mouseX, mouseY, minusX, barY, btnSize, 20)) {
                 int step = hasShiftDown() ? 5 : 1;
                 this.quantity = Math.max(1, this.quantity - step);

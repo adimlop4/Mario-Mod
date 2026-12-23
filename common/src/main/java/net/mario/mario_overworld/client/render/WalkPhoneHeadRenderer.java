@@ -77,6 +77,7 @@ public final class WalkPhoneHeadRenderer {
             return;
         }
         poseStack.pushPose();
+        software.bernie.geckolib.util.RenderUtils.prepMatrixForBone(poseStack, bone);
         Matrix4f poseMat = poseStack.last().pose();
         Matrix3f normalMat = poseStack.last().normal();
 
@@ -87,11 +88,14 @@ public final class WalkPhoneHeadRenderer {
             poseStack.pushPose();
             if (cube.rotation() != null) {
                 if (cube.rotation().x() != 0.0D || cube.rotation().y() != 0.0D || cube.rotation().z() != 0.0D) {
-                    poseStack.translate(cube.pivot().x(), cube.pivot().y(), cube.pivot().z());
+                    float px = (float) (cube.pivot().x() / 16.0D);
+                    float py = (float) (cube.pivot().y() / 16.0D);
+                    float pz = (float) (cube.pivot().z() / 16.0D);
+                    poseStack.translate(px, py, pz);
                     poseStack.mulPose(Axis.ZP.rotation((float) cube.rotation().z()));
                     poseStack.mulPose(Axis.YP.rotation((float) cube.rotation().y()));
                     poseStack.mulPose(Axis.XP.rotation((float) cube.rotation().x()));
-                    poseStack.translate(-cube.pivot().x(), -cube.pivot().y(), -cube.pivot().z());
+                    poseStack.translate(-px, -py, -pz);
                 }
             }
             poseMat = poseStack.last().pose();
